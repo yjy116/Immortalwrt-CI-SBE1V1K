@@ -110,6 +110,25 @@ set_section(iface, 'wifi-iface', {
         self.assertEqual(self.generator.read_text(), generator)
         self.assertEqual(self.luci.read_text(), luci)
 
+    def test_factory_preset_generator_keeps_explicit_settings_and_disables_new_radios(self):
+        self.wireless.write_text("""let configured_country = provision_country || wlan.defaults?.country;
+let country = uc(configured_country || 'US');
+let needs_country = band_name == '6G' && !match(country, /^[A-Z]{2}$/);
+set_section(iface, 'wifi-iface', {
+    ssid: defaults?.ssid || (ap_defaults ? default_ssid(band_name, rband.default_channel ?? band.default_channel) : 'OWRT'),
+    encryption: defaults?.encryption || (sae ? 'sae+ccmp' : 'psk2+ccmp'),
+    key: defaults?.key || (ap_defaults && preset ? preset.key : '12345678'), disabled: needs_country ? '1' : '0'
+});
+""", encoding="utf-8")
+        apply_defaults(self.source)
+        result = self.wireless.read_text(encoding="utf-8")
+        self.assertIn("uc(configured_country || '')", result)
+        self.assertIn("ssid: defaults?.ssid || (ap_defaults && preset ? default_ssid", result)
+        self.assertIn(": 'SBE1V1K')", result)
+        self.assertIn("defaults?.encryption || (ap_defaults && preset ? (sae ? 'sae+ccmp' : 'psk2+ccmp') : band_encryption)", result)
+        self.assertIn("lower_band == '6g' ? 'owe' : 'none'", result)
+        self.assertIn("key: defaults?.key || (ap_defaults && preset ? preset.key : ''), disabled: '1'", result)
+
     def test_upstream_drift_fails_before_any_file_change(self):
         original = self.generator.read_text()
         self.luci.write_text("changed upstream\n")

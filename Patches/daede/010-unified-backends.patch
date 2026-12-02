@@ -2,11 +2,7 @@ diff --git a/dae/Makefile b/dae/Makefile
 index f92c4c5..123f063 100644
 --- a/dae/Makefile
 +++ b/dae/Makefile
-@@ -30,11 +30,11 @@ PKG_BUILD_FLAGS:=no-mips16
- ifeq ($(ARCH),arm)
- PATCH_DIR:=$(CURDIR)/patches_arm
- endif
- 
+@@ -27,7 +27,7 @@ PKG_BUILD_FLAGS:=no-mips16
  GO_PKG:=github.com/daeuniverse/dae
 -GO_PKG_EXCLUDES:=control/kern/tests
 +GO_PKG_BUILD_PKG:=$(GO_PKG)
@@ -43,11 +39,7 @@ diff --git a/daed/Makefile b/daed/Makefile
 index 9122e11..3a6ab0f 100644
 --- a/daed/Makefile
 +++ b/daed/Makefile
-@@ -30,10 +30,11 @@ PKG_BUILD_FLAGS:=no-mips16
- ifeq ($(ARCH),arm)
- PATCH_DIR:=$(CURDIR)/patches_arm
- endif
- 
+@@ -27,6 +27,7 @@ PKG_BUILD_FLAGS:=no-mips16
  GO_PKG:=github.com/daeuniverse/dae-wing
 +GO_PKG_BUILD_PKG:=$(GO_PKG)
  
@@ -171,10 +163,11 @@ diff --git a/luci-app-daede/htdocs/luci-static/resources/view/daede/widgets.js b
 index 843fcba..1ef130d 100644
 --- a/luci-app-daede/htdocs/luci-static/resources/view/daede/widgets.js
 +++ b/luci-app-daede/htdocs/luci-static/resources/view/daede/widgets.js
-@@ -139,11 +139,11 @@ function renderBackendSwitcher(ctx, onSwitched, initialHint) {
+@@ -126,11 +126,11 @@ function buildBackendSegment(ctx, onSwitched, showHint) {
  					return onSwitched ? onSwitched(name, message) : null;
  				})
- 				.catch(function(e) {
+-				.catch(function() {
++				.catch(function(e) {
  					busy = false;
  					Array.prototype.forEach.call(segment.querySelectorAll('button'), function(b) { b.disabled = false; });
 -					showHint(_('Switch failed.'));

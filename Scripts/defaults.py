@@ -16,8 +16,25 @@ def replace_exact(path, replacements):
     return text
 
 
+def wireless_preset_defaults(path):
+    return replace_exact(path, [
+        ("uc(configured_country || 'US')", "uc(configured_country || '')"),
+        ("let needs_country = band_name == '6G' && !match(country, /^[A-Z]{2}$/);",
+         "let band_encryption = lower_band == '6g' ? 'owe' : 'none';"),
+        ("(ap_defaults ? default_ssid(band_name, rband.default_channel ?? band.default_channel) : 'OWRT')",
+         "(ap_defaults && preset ? default_ssid(band_name, rband.default_channel ?? band.default_channel) : 'SBE1V1K')"),
+        ("defaults?.encryption || (sae ? 'sae+ccmp' : 'psk2+ccmp')",
+         "defaults?.encryption || (ap_defaults && preset ? (sae ? 'sae+ccmp' : 'psk2+ccmp') : band_encryption)"),
+        ("(ap_defaults && preset ? preset.key : '12345678')", "(ap_defaults && preset ? preset.key : '')"),
+        ("disabled: needs_country ? '1' : '0'", "disabled: '1'"),
+    ])
+
+
 def wireless_defaults(path):
-    if "set_section(iface, 'wifi-iface', {" in path.read_text(encoding="utf-8"):
+    template = path.read_text(encoding="utf-8")
+    if "let configured_country = provision_country || wlan.defaults?.country;" in template:
+        return wireless_preset_defaults(path)
+    if "set_section(iface, 'wifi-iface', {" in template:
         return replace_exact(path, [
             ("country: country || 'CN',", "country: country || '',"),
             ("ssid: defaults?.ssid || 'OWRT',", "ssid: defaults?.ssid || 'SBE1V1K',"),
