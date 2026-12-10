@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "Scripts"))
 from collect_artifacts import DEVICE, IMAGE_SUFFIXES, REQUIRED_PACKAGES, WIRELESS_PACKAGES
 from release_layout import prepare
 from firmware_layout import inspect_sysupgrade
+from build_identity import build_identity
 from test_storage_pipeline import image_tar
 
 REPOSITORY = "yjy116/Immortalwrt-CI-SBE1V1K"
@@ -86,6 +87,47 @@ class ReleaseLayoutTests(unittest.TestCase):
         return Namespace(artifacts=self.root / f"artifacts-{wifi}", output=self.root / f"release-{wifi}",
                          wifi=wifi, run_metadata=self.run_metadata, repository=REPOSITORY,
                          tag=f"sbe1v1k-wifi-{wifi}-123-1", ci_commit=CI_COMMIT)
+
+    def test_new_build_reuses_shared_luci_timestamp_for_release_names(self):
+        source = json.loads((self.artifacts / 'ci-source.json').read_text())
+        record = {**build_identity('2026-11-03T20:57:12Z', 'yes'), 'source_provenance': source}
+        (self.artifacts / 'ci-build-identity.json').write_text(json.dumps(record))
+        self.write_checksums(self.artifacts)
+        plan = prepare(self.arguments())
+        self.assertEqual(plan['build_time'], '2026-11-04T04:57:12+08:00')
+        self.assertEqual(plan['build_identity']['display_tag'], 'yjy116-26.11.04-04.57.12')
+        self.assertTrue(all('26.11.04-04.57.12' in item['name'] for item in plan['assets']))
+
+    def test_publish_job_does_not_treat_in_progress_updated_at_as_completion(self):
+        self.run_metadata.write_text(json.dumps(dict(RUN, status='in_progress', updated_at=RUN['created_at'])))
+        source = json.loads((self.artifacts / 'ci-source.json').read_text())
+        record = {**build_identity('2026-11-03T20:57:12Z', 'yes'), 'source_provenance': source}
+        (self.artifacts / 'ci-build-identity.json').write_text(json.dumps(record))
+        self.write_checksums(self.artifacts)
+        self.assertEqual(prepare(self.arguments())['build_time'], '2026-11-04T04:57:12+08:00')
+
+    def test_build_identity_outside_completed_run_is_rejected(self):
+        self.run_metadata.write_text(json.dumps(dict(RUN, status='completed', updated_at='2026-11-03T21:00:00Z')))
+        source = json.loads((self.artifacts / 'ci-source.json').read_text())
+        for timestamp in ('2026-11-03T20:55:00Z', '2026-11-03T21:01:00Z'):
+            with self.subTest(timestamp=timestamp):
+                record = {**build_identity(timestamp, 'yes'), 'source_provenance': source}
+                (self.artifacts / 'ci-build-identity.json').write_text(json.dumps(record))
+                self.write_checksums(self.artifacts)
+                with self.assertRaisesRegex(ValueError, 'build identity'):
+                    prepare(self.arguments())
+
+    def test_build_identity_cannot_be_borrowed_from_other_variant_or_source(self):
+        source = json.loads((self.artifacts / 'ci-source.json').read_text())
+        valid = {**build_identity('2026-11-03T20:57:12Z', 'yes'), 'source_provenance': source}
+        for bad in (dict(valid, wifi='no'), dict(valid, source_provenance=dict(source, commit='f' * 40)),
+                    dict(valid, display_tag='yjy116-99.01.01-00.00.00')):
+            with self.subTest(record=bad):
+                (self.artifacts / 'ci-build-identity.json').write_text(json.dumps(bad))
+                self.write_checksums(self.artifacts)
+                with self.assertRaisesRegex(ValueError, 'build identity'):
+                    prepare(self.arguments())
+                self.assertFalse(self.arguments().output.exists())
 
     def test_utc_creation_time_becomes_beijing_time_across_midnight(self):
         plan = prepare(self.arguments())

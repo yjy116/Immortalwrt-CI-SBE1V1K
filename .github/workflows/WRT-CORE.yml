@@ -18,6 +18,9 @@ on:
       build_attempt:
         required: true
         type: string
+      build_timestamp:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -35,6 +38,7 @@ jobs:
       SOURCE_SNAPSHOT: ${{ inputs.source_snapshot }}
       PACKAGE_SNAPSHOTS: ${{ inputs.package_snapshots }}
       CONFIG_ONLY: ${{ inputs.config_only }}
+      BUILD_TIMESTAMP: ${{ inputs.build_timestamp }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,10 +65,16 @@ jobs:
           python3 Scripts/integrate_backends.py --source wrt
           python3 Scripts/integrate_packages.py --source wrt
           python3 Scripts/integrate_local.py --source wrt
+      - name: Integrate ttyd compatibility and first-boot device defaults
+        run: |
+          python3 Scripts/integrate_ttyd.py --source wrt
+          python3 Scripts/integrate_device_defaults.py --source wrt
       - name: Integrate SBE1V1K partition and upgrade checks
         run: python3 Scripts/integrate_storage.py --source wrt
       - name: Expand and verify configuration
         run: python3 Scripts/configure.py --source wrt --wifi "$WIFI"
+      - name: Add the shared build identity to LuCI
+        run: python3 Scripts/build_identity.py apply --source wrt --timestamp "$BUILD_TIMESTAMP" --wifi "$WIFI"
       - name: Compute compatible build cache key
         id: cache-key
         run: |
@@ -124,6 +134,9 @@ jobs:
           {
             printf '### SBE1V1K WiFi-%s\n\n管理地址：192.168.70.1\n\nCONFIG_ONLY=%s\n' \
               "$WIFI" "$CONFIG_ONLY"
+            printf '\n#### Shared build identity\n\n```json\n'
+            cat artifacts/ci-build-identity.json
+            printf '```\n'
             if [[ "$CONFIG_ONLY" != true ]]; then
               printf '\n#### Firmware layout compatibility\n\n```json\n'
               cat artifacts/ci-firmware-layout.json

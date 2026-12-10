@@ -8,9 +8,11 @@
 | --- | --- |
 | 管理地址 | `192.168.70.1` |
 | 主机名 | `SBE1V1K` |
-| 管理用户 | `root`，无预设密码；首次登录后设置 |
-| 无线 | 本仓库设置初始禁用；启用前设置实际国家/地区与加密口令 |
+| 管理用户 | `root`，初始密码 `77915558`；仅在首次启动的 root 密码字段为空时填入，已有密码或锁定状态保留 |
+| 无线 | WiFi 版默认启用，国家/地区 `US`；`SBE1V1K-2G` / `SBE1V1K-5G` / `SBE1V1K-6G`，密码均为 `77915558` |
+| qBittorrent | 保留；新 profile 默认启用，WebUI `admin` / `77915558`，端口 `8080`，下载目录 `/srv/downloads` |
 | 主题 | Vantage |
+| LuCI 编译标识 | 版本行追加 `yjy116-年.月.日-时.分.秒`，例如 `yjy116-26.12.10-16.27.27`（北京时间） |
 | 源码 | 每次构建跟随 `yjy116/immortalwrt:owrt` 最新提交 |
 
 源码地址和分支记录在 [Config/source.json](Config/source.json)，不固定主源码提交。你同步 `yjy116/immortalwrt:owrt` 后，下一次运行会使用更新后的分支。一次运行先解析最新提交，再让 WiFi / 无 WiFi 两个任务使用该次解析的同一源码版本，避免构建期间分支更新造成版本不一致；实际 SHA 写入产物供追溯。
@@ -39,7 +41,13 @@ Honk 清理共享网络资源前会检查 DAE/DAED，避免破坏仍在运行的
 
 带无线版本使用 owrt 的 ath12k 驱动、`ath12k-firmware-qcn9274-ddwrt` 固件及 SBE1V1K 板级数据。两种版本均保留原生 QCOM PPE、eMMC 和风扇依赖。无无线版本用于有线路由用途。构建保存实际源码提交，便于定位结果；分支更新后，不同运行会得到不同源码。
 
-该 owrt 源本身预设无线开启、国家代码与共享口令。本仓库修改首次生成的无线默认值：SSID 为 `SBE1V1K`、初始禁用、不预置共享口令或固定国家代码；已有无线配置继续由上游检测逻辑保留。CI 仓库分支为 `main`，固件源码分支为 `owrt`，请勿混淆。
+本仓库按使用者选择设置新生成的无线默认值：国家/地区 `US`，三个频段分别使用 `SBE1V1K-2G`、`SBE1V1K-5G`、`SBE1V1K-6G`，密码 `77915558`，默认启用。2.4 / 5 GHz 使用 WPA2/WPA3 混合模式，6 GHz 使用 WPA3-SAE、强制 PMF 与室内低功率模式；信道及带宽见 [设备说明](docs/DEVICE.md#无线初始设置)。已有无线配置继续由上游检测逻辑保留。CI 仓库分支为 `main`，固件源码分支为 `owrt`，请勿混淆。
+
+初始口令按使用者授权公开说明。系统 shadow 使用 SHA-512 hash，qBittorrent 使用 PBKDF2；hash 及对应公开说明保存在 `Config/device-defaults.json`。首启脚本只为空的 root 密码字段填值，保留已有密码及锁定状态；已有 qBittorrent profile 或自定义 profile 目录不会被默认值覆盖。
+
+qBittorrent 下载到持久的 `/srv/downloads`，未完成文件在 `.incomplete` 子目录；其配置目录仍为 `/etc/qbittorrent`。large 布局下下载与系统共用约 6 GiB 的 overlay，建议至少预留 1 GiB；这项预留是使用建议，不是自动磁盘配额。默认下载并发 1、上传并发 1、总活动任务 2、总连接 100、单任务连接 40，关闭预分配。WebUI 使用认证，关闭私网免认证白名单及自动 UPnP 映射；固件没有为它新增 WAN 放行规则。
+
+新固件关闭匿名分区挂载并保留自动挂载，避免将没有显式配置的固件分区作为数据卷挂载；不会格式化或扩容分区。ttyd 对已核对的 1.7.7 配方加入上游 libuv 事件循环修复，避免新 libwebsockets 环境中刚启动便退出；配方变化时要求重新核对。
 
 无无线版本移除 ath12k 驱动及对应固件，不修改设备树或回收无线保留内存。`192.168.70.1` 是新安装或恢复默认后的地址；保留旧配置升级时，已有 LAN 地址通常继续生效。
 
@@ -67,7 +75,9 @@ Honk 清理共享网络资源前会检查 DAE/DAED，避免破坏仍在运行的
 
 ## 下载文件
 
-发布标题使用 `SBE1V1K-WIFI-YES/NO-yjy116-owrt-日期时间`，固件文件名也包含 `wifi-yes/no` 和日期时间。日期取原构建任务创建时间并转为北京时间，补发时不改成补发日期。Release 标签仍使用 `sbe1v1k-wifi-<mode>-<runid>-<attempt>`，已有发布页链接保持不变；附件下载地址随文件名更新。
+发布标题使用 `SBE1V1K-WIFI-YES/NO-yjy116-owrt-日期时间`，固件文件名也包含 `wifi-yes/no` 和日期时间。新构建在 matrix 准备阶段只采集一次真实构建时间，两种固件的 LuCI 版本行、发布标题及文件名复用同一个北京时间标识，格式为 `%y.%m.%d-%H.%M.%S`。不使用 `SOURCE_DATE_EPOCH` 冒充当前时间，不覆盖固件来源 revision、LuCI revision 或内核信息。`ci-build-identity.json` 保存时间、variant、源码来源以及修改前后的 LuCI 文件 hash。
+
+没有该记录的旧产物继续采用原 GitHub 构建任务创建时间；补发时不改成补发日期，也不会把新口令和无线默认值写到旧固件说明中。Release 标签仍使用 `sbe1v1k-wifi-<mode>-<runid>-<attempt>`，已有发布页链接保持不变；附件下载地址随文件名更新。
 
 发布说明顶部提供三种固件的直接下载链接。每版只有 7 个上传附件：3 个固件、编译配置、软件包 manifest、SHA256 校验表和 `build-records-*.tar.gz`，加上 GitHub 自动生成的两个源码包共 9 项，无需展开隐藏列表就能看到固件。固件内容不变；新校验表对应本页的新文件名。原 `sha256sums`、`SHA256SUMS-CI`、`*.buildinfo`、`profiles.json`、来源记录及包归档完整保存在构建记录压缩包中，`release-files.json` 记录原文件名到发布文件名的对应关系。Actions Artifact 继续保留原始文件名。
 
@@ -102,9 +112,11 @@ CI 会解析实际 sysupgrade tar，检查设备标识、成员格式及各分�
 
 ## 修改配置
 
-在 `Config/` 中调整编译选项，在 `Scripts/defaults.py` 中设置默认 IP、主机名和主题。LAN 地址和主机名只修改上游生成默认值，保留配置升级时不会由本仓库脚本重置。Vantage 首次注册沿用其上游行为，可能切换已有主题。修改后运行静态检查；完整构建会先展开并验证配置，确认所需软件包没有被依赖解析取消。`CONFIG_ONLY=true` 可用于单独诊断，无需每次重复运行。
+在 `Config/` 中调整编译选项，在 `Scripts/defaults.py` 中设置默认 IP、主机名、主题和新生成无线配置；`Config/device-defaults.json` 保存首次启动的账号、qBittorrent 与挂载策略。LAN 地址和主机名只修改上游生成默认值，保留配置升级时不会由本仓库脚本重置。Vantage 首次注册沿用其上游行为，可能切换已有主题。修改后运行静态检查；完整构建会先展开并验证配置，确认所需软件包没有被依赖解析取消。`CONFIG_ONLY=true` 可用于单独诊断，无需每次重复运行。
 
-本地检查：`python3 -m unittest discover -s Tests -v`。Linux CI 对测试设置 60 秒超时，并运行 shell 语法检查与 actionlint。每个显式配置选项均会在 `make defconfig` 后核对，缺包会使任务失败。
+本地检查：`python3 -m unittest discover -s Tests -v`。Linux CI 安装 Lua 和 BusyBox，首启测试执行真实 BusyBox shell；还运行 shell 语法检查与 actionlint。每个显式配置选项均会在 `make defconfig` 后核对，缺包会使任务失败。
+
+`ci-device-defaults.json` 保存首启策略、公开默认值及文件摘要；`ci-ttyd-integration.json` 保存 ttyd 源码、补丁与配方摘要；`ci-build-identity.json` 保存编译时间与版本行修改证据。三项记录在配置检查和完整构建中都会归档，并加入 `SHA256SUMS-CI`；发布说明读取原产物中的公开默认值，不从当前仓库猜测旧构建设置。
 
 主源码跟随 `owrt`，官方 feeds 按源码提供的分支更新，实际 SHA 均记录到产物中。CI 读取源码 fork，由你负责同步 fork；同步后无需修改本仓库的提交配置。`Config/packages.json` 只指定外部插件仓库与分支，不固定其提交。每次新运行解析各插件最新提交，两种版本共享当次解析结果；实际 SHA 保存到 `ci-packages.json`。DAE / DAED、Honk / Doona 的组件版本和校验值沿用当次插件分支的配方，详见 `ci-backend-components.json`；这不表示绕过配方独立追逐内核/UI 开发分支。部分二进制下载配方并无固定内容哈希，因此不宣称完全可复现构建。
 

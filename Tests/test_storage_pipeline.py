@@ -102,7 +102,8 @@ class StoragePipelineTests(unittest.TestCase):
             (source / name).write_text('{}\n')
         records = source / 'ci-build'
         records.mkdir()
-        for name in ('backend-components', 'package-integration', 'local-packages', 'storage-integration', 'cache'):
+        for name in ('backend-components', 'package-integration', 'local-packages', 'storage-integration', 'cache',
+                     'build-identity', 'device-defaults', 'ttyd-integration'):
             (records / (name + '.json')).write_text('{}\n')
         receipt = {'schema': 1, 'image': self.sysupgrade.name, 'image_sha256': 'a' * 64,
                    'files': {'lib/upgrade/sbe1v1k.sh': 'b' * 64}}
@@ -113,6 +114,12 @@ class StoragePipelineTests(unittest.TestCase):
                                  wifi='no', config_only=config_only)
                 collect(args)
                 self.assertTrue((args.output / 'ci-storage-integration.json').is_file())
+                for name in ('build-identity', 'device-defaults', 'ttyd-integration'):
+                    filename = f'ci-{name}.json'
+                    record = args.output / filename
+                    self.assertTrue(record.is_file())
+                    digest = hashlib.sha256(record.read_bytes()).hexdigest()
+                    self.assertIn(f'{digest}  {filename}\n', (args.output / 'SHA256SUMS-CI').read_text())
                 if config_only:
                     verify.assert_not_called()
                     self.assertFalse((args.output / 'ci-storage-verification.json').exists())

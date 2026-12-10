@@ -1,0 +1,18 @@
+The ttyd fixtures are unmodified UTF-8 source files retrieved on 2026-12-10:
+
+- ttyd-1.7.7.Makefile and ttyd-100-log-to-syslog.patch:
+  https://github.com/immortalwrt/packages/tree/aac448d2694378962936c3f2b5cb5b45b68f489f/utils/ttyd
+- ttyd-1.7.7-server.c:
+  https://github.com/tsl0922/ttyd/blob/1.7.7/src/server.c
+  Git blob 39f40e993267729d86346998155cead97f7fb576
+- ttyd-110-run-libuv-loop-directly.patch:
+  https://github.com/openwrt/packages/blob/d0e0995dc68918430d268d9046479bcb096c9a40/utils/ttyd/patches/110-run-libuv-loop-directly.patch
+  https://github.com/tsl0922/ttyd/commit/fddd63815631223a794f3474869d5685362d5017
+
+The package source archive SHA256 is pinned in the original Makefile.
+The ttyd source is MIT licensed; its upstream notice is in ttyd-LICENSE.
+The source fix replaces the single-turn lws_service() invocation with
+uv_run(server->loop, UV_RUN_DEFAULT); it retains the existing signal shutdown.
+Tests apply both actual patches to the actual upstream source with git apply.
+The helper deliberately rejects new source versions and unknown patches pending
+review, instead of guessing that a similarly named patch fixes the event loop.

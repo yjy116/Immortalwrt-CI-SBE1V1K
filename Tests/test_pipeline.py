@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -57,13 +60,80 @@ class DefaultsTests(unittest.TestCase):
         self.generator.write_text('lan) ipad=${ipaddr:-"192.168.1.1"} ;;\nhostname=\'OWRT\'\n')
         self.luci.write_text("option mediaurlbase '/luci-static/bootstrap'\n")
         self.wireless.parent.mkdir(parents=True)
-        self.wireless.write_text("\n".join([
-            "set ${s}.country='${country || 'CN'}'",
-            "set ${si}.ssid='${defaults?.ssid || 'OWRT'}'",
-            "set ${si}.encryption='${defaults?.encryption || 'psk2+ccmp'}'",
-            "set ${si}.key='${defaults?.key || '12345678'}'",
-            "set ${si}.disabled='0'",
-        ]))
+        self.wireless.write_text((ROOT / "Tests/fixtures/mac80211-preset.uc").read_text(encoding="utf-8"), encoding="utf-8")
+
+    def generated_sections(self, band, *, legacy=False):
+        """Execute emitted object/template expressions, shared by ucode and JS.
+
+        These tests exercise the actual patched expressions rather than a
+        Python reimplementation. They do not emulate the whole ucode runtime.
+        """
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node is required to execute generated wireless expressions")
+        source = self.wireless.read_text(encoding="utf-8")
+        if legacy:
+            match = re.search(r"print\(`(set \$\{s\}=wifi-device.*?)`\);", source, re.S)
+            self.assertIsNotNone(match, "Expected legacy UCI batch generation")
+            body = "return `" + match[1] + "`;"
+        else:
+            match = re.search(r"set_section\(name, 'wifi-device', \{.*?\n\s*\}\);\s*set_section\(iface, 'wifi-iface', \{.*?\n\s*\}\);", source, re.S)
+            self.assertIsNotNone(match, "Expected adjacent radio/interface generation calls")
+            body = match[0] + "\nreturn sections;"
+        script = r"""
+const input = JSON.parse(process.argv[1]);
+const band_name = input.band, lower_band = band_name.toLowerCase();
+const lc = value => value.toLowerCase(), uc = value => value.toUpperCase();
+const name = 'radio7', iface = 'default_radio7', s = name, si = iface;
+const id = input.legacy ? "phy='wl0'" : {phy:'wl0'}, radio = {index:2}, country = 'CA';
+const num_global_macaddr = '';
+const rband = {default_channel:149}, band = {default_channel:149};
+const defaults = null, preset = null, ap_defaults = true, sae = lower_band === '6g';
+const band_encryption = lower_band === '6g' ? 'owe' : 'none', encryption = band_encryption;
+const needs_country = false, channel = 'auto', htmode = 'EHT320';
+const auto_htmode = 'EHT320', channels = '1 5 9 13', ssids = {};
+const sections = {};
+const default_ssid = () => 'upstream-unwanted-ssid';
+const set_section = (name, type, options) => {
+  sections[type] = Object.fromEntries(Object.entries(options).filter(([,value]) => value != null));
+};
+const run = () => { BODY };
+process.stdout.write(JSON.stringify(run()));
+""".replace("BODY", body)
+        result = subprocess.run([node, "-e", script, json.dumps({"band": band, "legacy": legacy})],
+                                check=True, capture_output=True, text=True)
+        generated = json.loads(result.stdout)
+        if legacy:
+            radio_options, iface_options = {}, {}
+            for line in generated.splitlines():
+                if not line.strip():
+                    continue
+                if line.strip() in ("set radio7=wifi-device", "set default_radio7=wifi-iface"):
+                    continue
+                match = re.fullmatch(r"set (radio7|default_radio7)\.([^=]+)='(.*)'", line.strip())
+                self.assertIsNotNone(match, f"Unexpected generated UCI command: {line}")
+                (radio_options if match[1] == 'radio7' else iface_options)[match[2]] = match[3]
+            return {"wifi-device": radio_options, "wifi-iface": iface_options}
+        return generated
+
+    def assert_band_defaults(self, generated, band):
+        radio, iface = generated["wifi-device"], generated["wifi-iface"]
+        channel, width = {"2g": ("1", "EHT20"), "5g": ("36", "EHT80"), "6g": ("5", "EHT80")}[band]
+        self.assertEqual(radio["country"], "US")
+        self.assertEqual(radio["channel"], channel)
+        self.assertEqual(radio["htmode"], width)
+        self.assertNotIn("auto_htmode", radio)
+        self.assertNotIn("channels", radio)
+        self.assertEqual(iface["ssid"], "SBE1V1K-" + band.upper())
+        self.assertEqual(iface["network"], "lan")
+        self.assertEqual(iface["mode"], "ap")
+        self.assertEqual(iface["key"], "77915558")
+        self.assertEqual(iface["disabled"], "0")
+        self.assertEqual(iface["encryption"], "sae+ccmp" if band == "6g" else "sae-mixed+ccmp")
+        self.assertEqual(iface["ieee80211w"], "2" if band == "6g" else "1")
+        self.assertEqual(iface["sae_pwe"], "1" if band == "6g" else "2")
+        self.assertNotIn("mlo", iface)
+        if band == "6g":
+            self.assertEqual(radio["reg_power_type"], "0")
 
     def test_changes_only_generation_defaults(self):
         self.assertEqual(LAN_IP, "192.168.70.1")
@@ -73,35 +143,30 @@ class DefaultsTests(unittest.TestCase):
         self.assertIn("/luci-static/vantage", self.luci.read_text())
         self.assertFalse((self.source / "files/etc/uci-defaults").exists())
 
-    def test_wifi_starts_disabled_without_shared_country_or_password(self):
+    def test_factory_preset_emits_enabled_encrypted_three_band_defaults(self):
         apply_defaults(self.source)
-        wireless = self.wireless.read_text()
-        self.assertIn("set ${si}.disabled='1'", wireless)
-        self.assertIn("${defaults?.encryption || encryption}", wireless)
-        self.assertNotIn("12345678", wireless)
-        self.assertNotIn("'CN'", wireless)
+        for band in ("2g", "5g", "6g"):
+            with self.subTest(band=band):
+                self.assert_band_defaults(self.generated_sections(band.upper()), band)
 
     def test_uci_api_generator_keeps_detection_and_provisioning(self):
-        discovery = "if (radio_exists(phy.path, macaddr, phy_name, radio.index)) continue;\n"
-        provision = "if (provision_country) country = provision_country;\n"
-        commit = "if (commit && !cfg.commit('wireless')) die('cannot commit');\n"
-        self.wireless.write_text(discovery + provision + """set_section(name, 'wifi-device', {
-    htmode, country: country || 'CN', radio: radio.index
-});
-set_section(iface, 'wifi-iface', {
-    device: name, network: 'lan', mode: 'ap', ssid: defaults?.ssid || 'OWRT',
-    encryption: defaults?.encryption || 'psk2+ccmp',
-    key: defaults?.key || '12345678', disabled: '0'
-});
-""" + commit, encoding="utf-8")
+        original = (ROOT / "Tests/fixtures/mac80211-api.uc").read_text(encoding="utf-8")
+        self.wireless.write_text(original, encoding="utf-8")
         apply_defaults(self.source)
         result = self.wireless.read_text(encoding="utf-8")
-        self.assertTrue(result.startswith(discovery + provision))
-        self.assertTrue(result.endswith(commit))
-        self.assertIn("country: country || ''", result)
-        self.assertIn("ssid: defaults?.ssid || 'SBE1V1K'", result)
-        self.assertIn("encryption: defaults?.encryption || (band_name == '6g' ? 'owe' : 'none')", result)
-        self.assertIn("key: defaults?.key || '', disabled: '1'", result)
+        self.assertEqual(result.split("set_section(name, 'wifi-device', {")[0],
+                         original.split("set_section(name, 'wifi-device', {")[0])
+        self.assertEqual(result.split("config[name] = {};")[1], original.split("config[name] = {};")[1])
+        for band in ("2g", "5g", "6g"):
+            with self.subTest(band=band):
+                self.assert_band_defaults(self.generated_sections(band), band)
+
+    def test_legacy_generator_emits_the_same_encrypted_band_defaults(self):
+        self.wireless.write_text((ROOT / "Tests/fixtures/mac80211-legacy.uc").read_text(encoding="utf-8"), encoding="utf-8")
+        apply_defaults(self.source)
+        for band in ("2g", "5g", "6g"):
+            with self.subTest(band=band):
+                self.assert_band_defaults(self.generated_sections(band, legacy=True), band)
 
     def test_wireless_drift_preserves_all_original_files(self):
         generator, luci = self.generator.read_text(), self.luci.read_text()
@@ -111,24 +176,28 @@ set_section(iface, 'wifi-iface', {
         self.assertEqual(self.generator.read_text(), generator)
         self.assertEqual(self.luci.read_text(), luci)
 
-    def test_factory_preset_generator_keeps_explicit_settings_and_disables_new_radios(self):
-        self.wireless.write_text("""let configured_country = provision_country || wlan.defaults?.country;
-let country = uc(configured_country || 'US');
-let needs_country = band_name == '6G' && !match(country, /^[A-Z]{2}$/);
-set_section(iface, 'wifi-iface', {
-    ssid: defaults?.ssid || (ap_defaults ? default_ssid(band_name, rband.default_channel ?? band.default_channel) : 'OWRT'),
-    encryption: defaults?.encryption || (sae ? 'sae+ccmp' : 'psk2+ccmp'),
-    key: defaults?.key || (ap_defaults && preset ? preset.key : '12345678'), disabled: needs_country ? '1' : '0'
-});
-""", encoding="utf-8")
+    def test_preset_generator_preserves_existing_radio_skip_and_commit(self):
+        original = self.wireless.read_text(encoding="utf-8")
         apply_defaults(self.source)
         result = self.wireless.read_text(encoding="utf-8")
-        self.assertIn("uc(configured_country || '')", result)
-        self.assertIn("ssid: defaults?.ssid || (ap_defaults && preset ? default_ssid", result)
-        self.assertIn(": 'SBE1V1K')", result)
-        self.assertIn("defaults?.encryption || (ap_defaults && preset ? (sae ? 'sae+ccmp' : 'psk2+ccmp') : band_encryption)", result)
-        self.assertIn("lower_band == '6g' ? 'owe' : 'none'", result)
-        self.assertIn("key: defaults?.key || (ap_defaults && preset ? preset.key : ''), disabled: '1'", result)
+        generation = "set_section(name, 'wifi-device', {"
+        self.assertEqual(result.split(generation)[0], original.split(generation)[0])
+        self.assertEqual(result.split("config[name] = {};")[1], original.split("config[name] = {};")[1])
+        self.assertIn("if (radio_exists(phy.path, macaddr, phy_name, radio.index))\n\t\t\t\tcontinue;", result)
+
+    def test_auto_width_drift_fails_without_partial_writes(self):
+        self.wireless.write_text(self.wireless.read_text().replace("htmode, auto_htmode, channels, country,", "htmode, new_auto_width, country,"))
+        originals = [path.read_bytes() for path in (self.generator, self.luci, self.wireless)]
+        with self.assertRaisesRegex(ValueError, "Expected one upstream"):
+            apply_defaults(self.source)
+        self.assertEqual([path.read_bytes() for path in (self.generator, self.luci, self.wireless)], originals)
+
+    def test_network_mode_drift_fails_before_any_default_is_written(self):
+        self.wireless.write_text(self.wireless.read_text().replace("network: 'lan', mode: 'ap'", "network: 'wan', mode: 'sta'"))
+        originals = [path.read_bytes() for path in (self.generator, self.luci, self.wireless)]
+        with self.assertRaisesRegex(ValueError, "Expected one upstream"):
+            apply_defaults(self.source)
+        self.assertEqual([path.read_bytes() for path in (self.generator, self.luci, self.wireless)], originals)
 
     def test_upstream_drift_fails_before_any_file_change(self):
         original = self.generator.read_text()

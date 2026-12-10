@@ -60,7 +60,9 @@ def collect(args):
     records = [".config", "ci-source.json", "ci-feeds.json", "ci-packages.json", "ci-diffconfig.txt"]
     for name in records:
         shutil.copy2(args.source / name, args.output / ("config.txt" if name == ".config" else name))
-    for name in ("backend-components.json", "package-integration.json", "local-packages.json", "storage-integration.json", "cache.json"):
+    for name in ("backend-components.json", "package-integration.json", "local-packages.json",
+                 "storage-integration.json", "cache.json", "build-identity.json",
+                 "device-defaults.json", "ttyd-integration.json"):
         shutil.copy2(args.source / "ci-build" / name, args.output / f"ci-{name}")
     if not args.config_only:
         target = args.source / "bin/targets/qualcommbe/ipq95xx"

@@ -1,4 +1,5 @@
 """Render visible firmware links and build information for a release."""
+import json
 from pathlib import Path
 from urllib.parse import quote
 
@@ -49,12 +50,48 @@ def layout_notes(plan):
             "较新版恢复页面若要求声明镜像布局，按本报告和设备实际布局选择；下拉选择不会转换镜像。")
 
 
+def defaults_notes(artifacts, wifi):
+    """Describe the artifact's recorded defaults, never today's defaults for old builds."""
+    path = Path(artifacts) / "ci-device-defaults.json"
+    if not path.exists():
+        wireless = ("WiFi 名称：SBE1V1K；初始禁用，启用前设置实际国家和加密口令。"
+                    if wifi == "yes" else "无线功能：此版本不含 WiFi 驱动和固件。")
+        return "登录密码：无；首次登录请设置 root 密码。\n" + wireless
+    record = json.loads(path.read_text(encoding="utf-8"))
+    public = record.get("public_defaults")
+    if not isinstance(public, dict):
+        return "该构建未附公开默认值说明；登录与无线设置请查原构建对应的设备说明。"
+    required = ("root_password", "qbittorrent_password", "qbittorrent_username", "qbittorrent_download_dir",
+                "minimum_recommended_free_mib", "wifi_password", "wifi_country", "wifi_ssids")
+    if record.get("schema") != 1 or any(key not in public for key in required):
+        raise ValueError("Incomplete device defaults release record")
+    if (not isinstance(public["wifi_ssids"], list) or len(public["wifi_ssids"]) != 3
+            or not all(isinstance(value, str) and value for value in public["wifi_ssids"])
+            or type(public["minimum_recommended_free_mib"]) is not int
+            or public["minimum_recommended_free_mib"] <= 0):
+        raise ValueError("Invalid device defaults release record")
+    wireless = (f"无线：默认启用；国家/地区 {public['wifi_country']}；SSID：{' / '.join(public['wifi_ssids'])}；"
+                f"密码：{public['wifi_password']}。"
+                if wifi == "yes" else "无线功能：此版本不含 WiFi 驱动和固件。")
+    reserve = public["minimum_recommended_free_mib"] / 1024
+    return (f"登录用户：root；初始密码：{public['root_password']}。仅首次启动的空密码字段填入，已有密码或锁定状态保留。\n"
+            f"{wireless}\n"
+            f"qBittorrent 保留：WebUI {public['qbittorrent_username']} / {public['qbittorrent_password']}；"
+            f"内置下载目录 {public['qbittorrent_download_dir']}，与系统共享 overlay，建议至少保留 {reserve:g} GiB。"
+            "已有 qBittorrent profile 或自定义配置目录保留。\n"
+            "新默认配置关闭匿名分区挂载并保留自动挂载；没有执行布局迁移。")
+
+
 def render_notes(args, plan):
     kernel, plugins = package_info(args.artifacts)
     source = plan["source"]
     version = "WiFi 版" if plan["wifi"] == "yes" else "无 WiFi 版"
-    wireless = ("WiFi 名称：SBE1V1K；初始禁用，启用前设置实际国家和加密口令。"
-                if plan["wifi"] == "yes" else "无线功能：此版本不含 WiFi 驱动和固件。")
+    defaults = defaults_notes(args.artifacts, plan["wifi"])
+    identity = plan.get("build_identity")
+    build_time_origin = "同次构建共享时间" if identity else "原构建任务创建时间"
+    identity_line = f"\nLuCI 编译标识：{identity['display_tag']}" if identity else ""
+    ttyd_line = ("\nttyd：构建记录包含已核对版本的 libuv 事件循环兼容补丁。"
+                 if (Path(args.artifacts) / "ci-ttyd-integration.json").exists() else "")
     fan = ("\n风扇控制：系统 → 风扇控制；支持四档温度阈值，默认原生自动温控。"
            if "luci-app-sbe1v1k-fan" in plugins.split() else "")
     config = next(item for item in plan["assets"] if item["original"] == "config.txt")
@@ -72,12 +109,11 @@ def render_notes(args, plan):
 
 配置：SBE1V1K-WIFI-{plan['wifi'].upper()}（{version}）
 平台：qualcommbe / ipq95xx
-构建时间：{plan['build_time']}（北京时间，原构建任务创建时间）
+构建时间：{plan['build_time']}（北京时间，{build_time_origin}）{identity_line}
 内核版本：{kernel}
 
 登录地址：192.168.70.1
-登录密码：无；首次登录请设置 root 密码。
-{wireless}{fan}
+{defaults}{fan}{ttyd_line}
 
 插件列表：{plugins}
 

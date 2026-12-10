@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "root_password_hash": "$6$rounds=10000$S9ABTaBYpkvaJNlH$t6EQSbvrzDy17y0K7/3xwl9sAl1s13TorBwvO7cpHt4v8Cyvib2TohGGPv5/dJ0scntO3hGpgXRy7OK7Dj8Zs/",
+  "qbittorrent_username": "admin",
+  "qbittorrent_password_pbkdf2": "sBQo/pr81CnwDzM/x5y/YQ==:TaIYku+QI+TAlbc3cF5fWl4LrKsgb7k5NsvkhYMRnJ1F5OclbSolbZyPLwCMcc6HiAJLgKxhxgy7FXoxz2AaSw==",
+  "qbittorrent_download_dir": "/srv/downloads",
+  "anonymous_mount": false,
+  "minimum_recommended_free_mib": 1024,
+  "public_defaults": {
+    "root_password": "77915558",
+    "qbittorrent_password": "77915558",
+    "qbittorrent_username": "admin",
+    "qbittorrent_download_dir": "/srv/downloads",
+    "minimum_recommended_free_mib": 1024,
+    "wifi_password": "77915558",
+    "wifi_country": "US",
+    "wifi_ssids": [
+      "SBE1V1K-2G",
+      "SBE1V1K-5G",
+      "SBE1V1K-6G"
+    ]
+  }
+}
