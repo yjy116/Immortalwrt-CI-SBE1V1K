@@ -121,13 +121,15 @@ jobs:
           args=(--source wrt --output artifacts --wifi "$WIFI")
           if [[ "$CONFIG_ONLY" == true ]]; then args+=(--config-only); fi
           python3 Scripts/collect_artifacts.py "${args[@]}"
-          printf '### SBE1V1K WiFi-%s\n\n管理地址：192.168.70.1\n\nCONFIG_ONLY=%s\n' \
-            "$WIFI" "$CONFIG_ONLY" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$CONFIG_ONLY" != true ]]; then
-            printf '\n#### Firmware layout compatibility\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
-            cat artifacts/ci-firmware-layout.json >> "$GITHUB_STEP_SUMMARY"
-            printf '```\n\nLayout migration is not automatic. Back up before changing partitions.\n' >> "$GITHUB_STEP_SUMMARY"
-          fi
+          {
+            printf '### SBE1V1K WiFi-%s\n\n管理地址：192.168.70.1\n\nCONFIG_ONLY=%s\n' \
+              "$WIFI" "$CONFIG_ONLY"
+            if [[ "$CONFIG_ONLY" != true ]]; then
+              printf '\n#### Firmware layout compatibility\n\n```json\n'
+              cat artifacts/ci-firmware-layout.json
+              printf '```\n\nLayout migration is not automatic. Back up before changing partitions.\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Save completed build cache
         if: ${{ !inputs.config_only }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
