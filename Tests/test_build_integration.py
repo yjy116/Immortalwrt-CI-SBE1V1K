@@ -32,6 +32,12 @@ class BuildWorkflowContractTests(unittest.TestCase):
         checks = (ROOT / ".github/workflows/CHECK.yml").read_text()
         self.assertIn("lua5.1 busybox", checks)
 
+    def test_build_and_checks_install_real_squashfs_tools(self):
+        core = (ROOT / ".github/workflows/WRT-CORE.yml").read_text()
+        self.assertIn("bash Scripts/setup_runner.sh", core)
+        self.assertIn("squashfs-tools", (ROOT / "Scripts/setup_runner.sh").read_text())
+        self.assertIn("lua5.1 busybox squashfs-tools", (ROOT / ".github/workflows/CHECK.yml").read_text())
+
 
 class ReleaseDefaultsTests(unittest.TestCase):
     def setUp(self):

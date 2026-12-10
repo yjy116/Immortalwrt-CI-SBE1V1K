@@ -97,7 +97,7 @@ ttyd 通过 `Scripts/integrate_ttyd.py` 对已核对的 1.7.7 配方回移上游
 - `Scripts/integrate_storage.py` 为 Askey 单独集成 `/lib/upgrade/sbe1v1k.sh`。按实际 GPT 标签及几何识别 mainline/large，拒绝未知布局；Askey 从原来的 Arista 共用升级分支拆出，其他设备继续原行为。
 - 在 `platform_check_image` 和实际升级入口再次校验 sysupgrade 结构及目标容量。large 写 `kernel`，mainline 写 `0:HLOS`，均使用 `rootfs`、`rootfs_data`。失败发生在任何系统分区写入之前，不通过 `sysupgrade -F` 绕过该保护。
 - `Scripts/firmware_layout.py` 解析未压缩 tar 的 CONTROL、kernel、root，检查 FIT 默认内核配置及数据哈希、SquashFS 头、重复/缺失/截断成员及容量。mainline/large 的容量结果写入 `ci-firmware-layout.json`，包含 tar 开销后的上传总量也受限制。运行时预检负责布局、容量与归档基础检查，不重做 CI 的完整 FIT 内容校验，也不能证明任意外部固件可启动。
-- 产物校验用构建工具链的 `unsquashfs` 实读 factory 和实际 sysupgrade root 内的升级 helper、platform 脚本并核对 SHA256；`ci-storage-integration.json` 保存源码集成记录，`ci-storage-verification.json` 将成品脚本哈希绑定到 sysupgrade 哈希。发布阶段复核镜像与记录一致；旧构建只有源码记录也不能声称保护已打入镜像。补发的 `release-files.json` 保存重新计算的容量报告和保护验证状态。
+- 产物校验优先使用构建工具链的 `unsquashfs4`（上游安装名称），兼容旧的 `unsquashfs` 名称；先确认支持 `-cat`，不可用时回退到构建环境安装的 Ubuntu `squashfs-tools`。两种工具均实读 factory 和实际 sysupgrade root 内的升级 helper、platform 脚本并核对 SHA256，无法读取或哈希不符即停止收集。CHECK 用真实 `mksquashfs` 生成 XZ 小镜像，验证读取及篡改拒绝行为。`ci-storage-integration.json` 保存源码集成记录，`ci-storage-verification.json` 将成品脚本哈希绑定到 sysupgrade 哈希。发布阶段复核镜像与记录一致；旧构建只有源码记录也不能声称保护已打入镜像。补发的 `release-files.json` 保存重新计算的容量报告和保护验证状态。
 
 HTTP Recovery 的 Firmware 页面应使用匹配布局的 `squashfs-sysupgrade.bin`。较新的恢复界面可能要求为没有布局标记的通用 tar 显式选择 mainline 或 large；按产物报告和设备实际布局选择，此选择不会改造固件。`factory.bin` 只有 rootfs，开头为 `hsqs`；它不是恢复页面要求的“FIT 内核加指定边界处 SquashFS”raw recovery 镜像。initramfs 用于 RAM 启动，也不应上传到 Firmware 作为永久系统镜像。
 

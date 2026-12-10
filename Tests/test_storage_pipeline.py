@@ -108,7 +108,8 @@ class StoragePipelineTests(unittest.TestCase):
         receipt = {'schema': 1, 'image': self.sysupgrade.name, 'image_sha256': 'a' * 64,
                    'files': {'lib/upgrade/sbe1v1k.sh': 'b' * 64}}
         with patch('collect_artifacts.verify_local_packages'), patch(
-                'collect_artifacts.verify_storage', return_value=receipt) as verify:
+                'collect_artifacts.verify_storage', return_value=receipt) as verify, patch(
+                'collect_artifacts.find_unsquashfs', return_value=Path('/usr/bin/unsquashfs')) as select:
             for config_only in (True, False):
                 args = Namespace(source=source, output=self.target / str(config_only),
                                  wifi='no', config_only=config_only)
@@ -122,10 +123,13 @@ class StoragePipelineTests(unittest.TestCase):
                     self.assertIn(f'{digest}  {filename}\n', (args.output / 'SHA256SUMS-CI').read_text())
                 if config_only:
                     verify.assert_not_called()
+                    select.assert_not_called()
                     self.assertFalse((args.output / 'ci-storage-verification.json').exists())
                     self.assertFalse((args.output / 'ci-firmware-layout.json').exists())
                 else:
-                    verify.assert_called_once()
+                    select.assert_called_once_with(source)
+                    verify.assert_called_once_with(target, records / 'storage-integration.json',
+                                                   Path('/usr/bin/unsquashfs'))
                     self.assertEqual(json.loads((args.output / 'ci-storage-verification.json').read_text()), receipt)
                     self.assertEqual(json.loads((args.output / 'ci-firmware-layout.json').read_text())['compatible_layouts'], ['large'])
                     checksums = (args.output / 'SHA256SUMS-CI').read_text()

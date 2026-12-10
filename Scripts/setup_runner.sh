@@ -12,5 +12,5 @@ sudo apt-get install -y --no-install-recommends \
     gettext git libncurses-dev libssl-dev python3 python3-setuptools \
     python3-packaging python3-pyelftools rsync swig unzip zlib1g-dev \
     file wget curl ccache jq bc cmake cpio libelf-dev device-tree-compiler \
-    patch perl pkgconf qemu-utils zstd libdw-dev libbpf-dev
+    patch perl pkgconf qemu-utils zstd libdw-dev libbpf-dev squashfs-tools
 df -h

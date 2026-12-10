@@ -4,7 +4,9 @@
 import argparse
 import hashlib
 import json
+import re
 import shutil
+import subprocess
 from pathlib import Path
 
 from integrate_local import verify_local_packages
@@ -19,6 +21,27 @@ REQUIRED_PACKAGES = {
 WIRELESS_PACKAGES = {"kmod-ath12k", "ath12k-firmware-qcn9274-ddwrt", "ipq-wifi-askey_sbe1v1k"}
 ALL_WIRELESS_PACKAGES = WIRELESS_PACKAGES | {"ath12k-firmware-qcn9274"}
 IMAGE_SUFFIXES = ("-initramfs-uImage.itb", "-squashfs-sysupgrade.bin", "-squashfs-factory.bin")
+
+
+def find_unsquashfs(source):
+    """Prefer the build's renamed tool, then a compatible distro installation."""
+    host = source / "staging_dir/host/bin"
+    candidates = [host / "unsquashfs4", host / "unsquashfs"]
+    system = shutil.which("unsquashfs")
+    if system:
+        candidates.append(Path(system))
+    for tool in candidates:
+        if not tool.is_file():
+            continue
+        try:
+            help_text = subprocess.run([str(tool), "-help"], stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        # Help may exit 1 and may include -cat in either syntax or option listings.
+        if help_text.returncode in (0, 1) and re.search(rb"(?<![\w-])-cat(?![\w-])", help_text.stdout):
+            return tool
+    raise RuntimeError("No working unsquashfs with -cat support; install squashfs-tools")
 
 
 def verify_manifest(path, wifi):
@@ -68,8 +91,10 @@ def collect(args):
         target = args.source / "bin/targets/qualcommbe/ipq95xx"
         layout = verify_images(target, args.wifi)
         verify_local_packages(target, args.source / "ci-build/local-packages.json")
+        unsquashfs = find_unsquashfs(args.source)
+        print(f"Verify packaged upgrade scripts with {unsquashfs}")
         storage = verify_storage(target, args.source / "ci-build/storage-integration.json",
-                                 args.source / "staging_dir/host/bin/unsquashfs")
+                                 unsquashfs)
         (args.output / "ci-storage-verification.json").write_text(
             json.dumps(storage, indent=2) + "\n", encoding="utf-8")
         (args.output / "ci-firmware-layout.json").write_text(

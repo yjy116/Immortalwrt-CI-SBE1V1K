@@ -46,7 +46,7 @@ jobs:
       - name: Reclaim unused runner SDK storage
         if: ${{ !inputs.config_only }}
         run: bash Scripts/free_runner_space.sh 2>&1 | tee runner-storage.log
-      - name: Prepare Linux build environment
+      - name: Prepare Linux build and SquashFS verification tools
         env:
           DEBIAN_FRONTEND: noninteractive
         run: bash Scripts/setup_runner.sh

@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Lua and BusyBox test runtimes
-        run: sudo apt-get update && sudo apt-get install -y lua5.1 busybox
+      - name: Install Lua, BusyBox, and SquashFS test runtimes
+        run: sudo apt-get update && sudo apt-get install -y lua5.1 busybox squashfs-tools
       - name: Test configuration and packaging contracts
         run: timeout 60s python3 -m unittest discover -s Tests -v
       - name: Check shell syntax
