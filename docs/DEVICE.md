@@ -1,6 +1,6 @@
 # SBE1V1K 设备与构建说明
 
-核验日期：2026-11-04。设备别名为 Askey SBE1V1K、Spectrum SBE1V1K、Askey RTQ7300T。
+硬件依据核验日期：2026-11-04；构建默认策略更新：2026-12-10。设备别名为 Askey SBE1V1K、Spectrum SBE1V1K、Askey RTQ7300T。
 
 ## 源码依据
 
@@ -50,15 +50,58 @@ VIKINGYFY 的 `owrt` 与 `main` 均包含 SBE1V1K，但无线固件、target 默
 
 ## 无线初始设置
 
-`owrt` 原始无线生成脚本会默认启用无线，并填入预设国家、SSID 和通用口令；因此不能描述为“上游初始禁用”。本编译仓库将新生成配置的初始策略调整为无线禁用、SSID 为 `SBE1V1K`、不提供国家兜底值或通用口令，并保留按频段计算的原生加密默认值。启用前由使用者设置实际国家/地区、安全模式和口令；已有无线配置与 provision 数据不被覆盖。该调整属于构建仓库的明确定制，设备树与射频校准数据仍采用 `owrt` 原生实现。
+WiFi 版按使用者指定的美国室内部署设置新生成无线配置，三个 radio 默认启用，国家/地区为 `US`，口令均为 `77915558`。
+
+| 频段 | SSID | 信道 / 带宽 | 加密 |
+| --- | --- | --- | --- |
+| 2.4 GHz | `SBE1V1K-2G` | 1 / EHT20 | WPA2/WPA3 混合、CCMP |
+| 5 GHz | `SBE1V1K-5G` | 36 / EHT80 | WPA2/WPA3 混合、CCMP |
+| 6 GHz | `SBE1V1K-6G` | 5 / EHT80 | WPA3-SAE、CCMP、强制 PMF；室内低功率模式 |
+
+这些值只应用于新生成的接口；上游已有配置检测逻辑保留，不覆盖已经保存的无线设置。无 WiFi 版继续不包含无线驱动和固件。设备树与射频校准数据仍采用 `owrt` 原生实现。
 
 来源：[owrt 无线配置生成脚本](https://github.com/yjy116/immortalwrt/blob/a8d4a44c8ede4c703e8866fbf709b34dd1506294/package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc)。
+
+## 首次启动账号、下载目录与挂载
+
+首启脚本仅用于 `askey,sbe1v1k`。管理地址默认 `192.168.70.1`；root 初始密码为 `77915558`，仅在 `/etc/shadow` 中唯一 root 记录的密码字段为空时写入 SHA-512 hash。已有 hash 或锁定标记原样保留。公开口令说明及实际认证 hash 存于 `Config/device-defaults.json`，不会将明文密码写进 shadow。
+
+保留 qBittorrent。没有现存 profile、且没有自定义 profile 目录时，新建 `/etc/qbittorrent/qBittorrent/config/qBittorrent.conf` 并启用默认配置；WebUI 端口 8080、用户 `admin`、初始口令 `77915558`，认证使用 PBKDF2。已有 profile 或自定义目录保留。配置开启 CSRF / 点击劫持保护，关闭私网免认证白名单与 WebUI UPnP，未增加 WAN 放行规则。
+
+下载目录为 `/srv/downloads`，未完成目录为 `/srv/downloads/.incomplete`，均使用持久 overlay。large 布局的 overlay 约 6 GiB，与系统配置和其他插件数据共享；建议始终保留至少 1 GiB 空闲，这不是自动配额。默认下载/上传各 1 个、总活动任务 2 个、总连接 100、单任务连接 40，关闭预分配。它不会为了下载格式化分区，也不会把 profile 目录误当作下载目录。
+
+挂载策略为 `anon_mount=0`、`auto_mount=1`，关闭未显式配置分区的匿名挂载，保留自动挂载和已有挂载条目。LuCI 中 `/rom` 是只读固件镜像，接近满额属于正常现象；实际可写空间看 `/overlay`，不要因只读镜像使用率而格式化分区。
+
+ttyd 通过 `Scripts/integrate_ttyd.py` 对已核对的 1.7.7 配方回移上游 libuv 事件循环修复。脚本校验源码归档与既有补丁摘要，未知配方或补丁变化会让构建停止以便复核。此修改保留终端功能；源码集成记录不代表所有部署的浏览器终端均已实测。
+
+## 编译时间与来源记录
+
+准备构建 matrix 时只采集一次真实 UTC 时刻，转换为 `Asia/Shanghai` 后，在 LuCI 固件版本行追加 `yjy116-%y.%m.%d-%H.%M.%S`。两种固件共用同次时间，variant 单独记录；新产物的发布标题和文件名使用同一标识。固件来源 revision、LuCI revision、内核信息和 `SOURCE_DATE_EPOCH` 均保留，不将源码提交时间伪装为当前编译时间。
+
+`ci-build-identity.json` 保存时间、来源及修改前后文件摘要；`ci-device-defaults.json` 保存首启公开默认值与文件摘要；`ci-ttyd-integration.json` 保存配方和补丁证据。旧产物没有这些记录时，发布仍使用原任务创建时间与原默认说明，不补写新策略。
 
 ## 镜像与安装边界
 
 上游设备采用 `Device/FitImage` 与 `Device/EmmcImage`，生成 initramfs、sysupgrade 和 factory 镜像。`factory.bin` 的构建流程只包含 rootfs 追加与对齐，它不是原厂 Web 刷机格式的承诺。
 
 原生升级逻辑使用 eMMC 分区 `0:HLOS`、`rootfs` 和 `rootfs_data`。这些名称不代表可以在未知安装状态下直接手动写入；升级必须符合该设备的安装状态与官方流程。
+
+### HTTP Recovery 布局与升级保护
+
+2026-12-10 检查到一份 WiFi 固件的 sysupgrade tar 内核为 8,111,796 字节（约 7.74 MiB），rootfs 为 217,710,592 字节（约 207.63 MiB）。设备恢复页面显示原厂兼容 `mainline`，内核上限 7 MiB、rootfs 上限 122 MiB；两项均超限。总 eMMC 为 8 GB 并不意味着现有 rootfs 分区能使用全部空间。
+
+[HTTP U-Boot 的 large 布局](https://github.com/YYH2913/http-uboot/blob/sbe1v1k/README.md#supported-partition-layouts)使用 32 MiB 的 `kernel`、1 GiB 的 `rootfs` 和剩余 `rootfs_data`。迁移会更改 GPT、chainloader 位置与原厂启动环境。容量可容纳镜像，不等同于实机启动已经验证；不应在未备份和未准备串口恢复时直接点击迁移。
+
+本仓库对新构建做以下处理，不删除插件，不修改设备树：
+
+- `Scripts/integrate_storage.py` 为 Askey 单独集成 `/lib/upgrade/sbe1v1k.sh`。按实际 GPT 标签及几何识别 mainline/large，拒绝未知布局；Askey 从原来的 Arista 共用升级分支拆出，其他设备继续原行为。
+- 在 `platform_check_image` 和实际升级入口再次校验 sysupgrade 结构及目标容量。large 写 `kernel`，mainline 写 `0:HLOS`，均使用 `rootfs`、`rootfs_data`。失败发生在任何系统分区写入之前，不通过 `sysupgrade -F` 绕过该保护。
+- `Scripts/firmware_layout.py` 解析未压缩 tar 的 CONTROL、kernel、root，检查 FIT 默认内核配置及数据哈希、SquashFS 头、重复/缺失/截断成员及容量。mainline/large 的容量结果写入 `ci-firmware-layout.json`，包含 tar 开销后的上传总量也受限制。运行时预检负责布局、容量与归档基础检查，不重做 CI 的完整 FIT 内容校验，也不能证明任意外部固件可启动。
+- 产物校验用构建工具链的 `unsquashfs` 实读 factory 和实际 sysupgrade root 内的升级 helper、platform 脚本并核对 SHA256；`ci-storage-integration.json` 保存源码集成记录，`ci-storage-verification.json` 将成品脚本哈希绑定到 sysupgrade 哈希。发布阶段复核镜像与记录一致；旧构建只有源码记录也不能声称保护已打入镜像。补发的 `release-files.json` 保存重新计算的容量报告和保护验证状态。
+
+HTTP Recovery 的 Firmware 页面应使用匹配布局的 `squashfs-sysupgrade.bin`。较新的恢复界面可能要求为没有布局标记的通用 tar 显式选择 mainline 或 large；按产物报告和设备实际布局选择，此选择不会改造固件。`factory.bin` 只有 rootfs，开头为 `hsqs`；它不是恢复页面要求的“FIT 内核加指定边界处 SquashFS”raw recovery 镜像。initramfs 用于 RAM 启动，也不应上传到 Firmware 作为永久系统镜像。
+
+已下载、已安装的旧版固件不会因 CI 仓库更新而获得这些升级检查。新固件需要重新构建；首次装入时使用与实际布局匹配的恢复路径。此改动不提供自动分区、不写 boot0/boot1、不执行设备刷写。
 
 首次支持提交给出的安装流程需要串口和 eMMC glitch，并明确要求完整备份 eMMC。该操作可能损坏或覆盖 bootloader。尤其在 glitch 后 eMMC 访问异常时，从 U-Boot 保存环境可能写错闪存位置；上游要求持久环境修改在 Linux 中进行。原厂系统再次完整启动还可能恢复默认 U-Boot 环境。
 

@@ -14,6 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Scripts"))
 from collect_artifacts import DEVICE, IMAGE_SUFFIXES, REQUIRED_PACKAGES, WIRELESS_PACKAGES
 from release_layout import prepare
+from firmware_layout import inspect_sysupgrade
+from build_identity import build_identity
+from test_storage_pipeline import image_tar
 
 REPOSITORY = "yjy116/Immortalwrt-CI-SBE1V1K"
 CI_COMMIT = "a" * 40
@@ -49,6 +52,9 @@ class ReleaseLayoutTests(unittest.TestCase):
             name = ORIGINAL_PREFIX + suffix
             content = b"\x00\xfffirmware:" + wifi.encode() + suffix.encode()
             (directory / name).write_bytes(content)
+            if 'sysupgrade' in suffix:
+                image_tar(directory / name)
+                content = (directory / name).read_bytes()
             images.append({"name": name, "sha256": sha256(content)})
         source = {"repository": "https://github.com/yjy116/immortalwrt.git", "branch": "owrt",
                   "commit": "b" * 40, "requested_ref": "refs/heads/owrt",
@@ -82,6 +88,47 @@ class ReleaseLayoutTests(unittest.TestCase):
                          wifi=wifi, run_metadata=self.run_metadata, repository=REPOSITORY,
                          tag=f"sbe1v1k-wifi-{wifi}-123-1", ci_commit=CI_COMMIT)
 
+    def test_new_build_reuses_shared_luci_timestamp_for_release_names(self):
+        source = json.loads((self.artifacts / 'ci-source.json').read_text())
+        record = {**build_identity('2026-11-03T20:57:12Z', 'yes'), 'source_provenance': source}
+        (self.artifacts / 'ci-build-identity.json').write_text(json.dumps(record))
+        self.write_checksums(self.artifacts)
+        plan = prepare(self.arguments())
+        self.assertEqual(plan['build_time'], '2026-11-04T04:57:12+08:00')
+        self.assertEqual(plan['build_identity']['display_tag'], 'yjy116-26.11.04-04.57.12')
+        self.assertTrue(all('26.11.04-04.57.12' in item['name'] for item in plan['assets']))
+
+    def test_publish_job_does_not_treat_in_progress_updated_at_as_completion(self):
+        self.run_metadata.write_text(json.dumps(dict(RUN, status='in_progress', updated_at=RUN['created_at'])))
+        source = json.loads((self.artifacts / 'ci-source.json').read_text())
+        record = {**build_identity('2026-11-03T20:57:12Z', 'yes'), 'source_provenance': source}
+        (self.artifacts / 'ci-build-identity.json').write_text(json.dumps(record))
+        self.write_checksums(self.artifacts)
+        self.assertEqual(prepare(self.arguments())['build_time'], '2026-11-04T04:57:12+08:00')
+
+    def test_build_identity_outside_completed_run_is_rejected(self):
+        self.run_metadata.write_text(json.dumps(dict(RUN, status='completed', updated_at='2026-11-03T21:00:00Z')))
+        source = json.loads((self.artifacts / 'ci-source.json').read_text())
+        for timestamp in ('2026-11-03T20:55:00Z', '2026-11-03T21:01:00Z'):
+            with self.subTest(timestamp=timestamp):
+                record = {**build_identity(timestamp, 'yes'), 'source_provenance': source}
+                (self.artifacts / 'ci-build-identity.json').write_text(json.dumps(record))
+                self.write_checksums(self.artifacts)
+                with self.assertRaisesRegex(ValueError, 'build identity'):
+                    prepare(self.arguments())
+
+    def test_build_identity_cannot_be_borrowed_from_other_variant_or_source(self):
+        source = json.loads((self.artifacts / 'ci-source.json').read_text())
+        valid = {**build_identity('2026-11-03T20:57:12Z', 'yes'), 'source_provenance': source}
+        for bad in (dict(valid, wifi='no'), dict(valid, source_provenance=dict(source, commit='f' * 40)),
+                    dict(valid, display_tag='yjy116-99.01.01-00.00.00')):
+            with self.subTest(record=bad):
+                (self.artifacts / 'ci-build-identity.json').write_text(json.dumps(bad))
+                self.write_checksums(self.artifacts)
+                with self.assertRaisesRegex(ValueError, 'build identity'):
+                    prepare(self.arguments())
+                self.assertFalse(self.arguments().output.exists())
+
     def test_utc_creation_time_becomes_beijing_time_across_midnight(self):
         plan = prepare(self.arguments())
         expected = datetime(2026, 11, 4, 4, 56, 8, tzinfo=timezone(timedelta(hours=8)))
@@ -90,6 +137,57 @@ class ReleaseLayoutTests(unittest.TestCase):
         self.assertEqual(plan["title"], f"SBE1V1K-WIFI-YES-yjy116-owrt-{STAMP}")
         self.assertEqual((plan["tag"], plan["run_id"], plan["ci_commit"], plan["wifi"]),
                          ("sbe1v1k-wifi-yes-123-1", 123, CI_COMMIT, "yes"))
+
+    def test_legacy_release_gets_capacity_evidence_without_claiming_runtime_guard(self):
+        args = self.arguments()
+        plan = prepare(args)
+        self.assertEqual(plan['firmware_layout']['compatible_layouts'], ['mainline', 'large'])
+        self.assertFalse(plan['storage_guard'])
+        self.assertIn('没有分区升级保护记录', (args.output / 'release-notes.md').read_text(encoding='utf-8'))
+
+    def test_stale_layout_report_fails_even_with_matching_file_checksums(self):
+        (self.artifacts / 'ci-firmware-layout.json').write_text('{"compatible_layouts":["large"]}')
+        self.write_checksums(self.artifacts)
+        with self.assertRaisesRegex(ValueError, 'layout report differs'):
+            prepare(self.arguments())
+        self.assertFalse(self.arguments().output.exists())
+
+    def storage_evidence(self, receipt=True):
+        image = self.artifacts / (ORIGINAL_PREFIX + '-squashfs-sysupgrade.bin')
+        files = {'lib/upgrade/platform.sh': 'a' * 64, 'lib/upgrade/sbe1v1k.sh': 'b' * 64}
+        records = {'ci-storage-integration.json': {'schema': 1, 'files': files},
+                   'ci-firmware-layout.json': inspect_sysupgrade(image)}
+        if receipt:
+            records['ci-storage-verification.json'] = {
+                'schema': 1, 'image': image.name,
+                'image_sha256': sha256(image.read_bytes()), 'files': files}
+        for name, value in records.items():
+            (self.artifacts / name).write_text(json.dumps(value), encoding='utf-8')
+        self.write_checksums(self.artifacts)
+
+    def test_source_record_alone_cannot_enable_guard_assurance(self):
+        self.storage_evidence(receipt=False)
+        plan = prepare(self.arguments())
+        self.assertFalse(plan['storage_guard'])
+
+    def test_post_build_receipt_binds_guard_to_sysupgrade(self):
+        self.storage_evidence()
+        self.assertTrue(prepare(self.arguments())['storage_guard'])
+
+    def test_wrong_image_or_script_receipt_is_rejected(self):
+        self.storage_evidence()
+        path = self.artifacts / 'ci-storage-verification.json'
+        original = json.loads(path.read_text())
+        bad_receipts = [dict(original, image_sha256='0' * 64),
+                        dict(original, image='another.bin'),
+                        dict(original, files={'lib/upgrade/platform.sh': '0' * 64})]
+        for receipt in bad_receipts:
+            with self.subTest(receipt=receipt):
+                path.write_text(json.dumps(receipt), encoding='utf-8')
+                self.write_checksums(self.artifacts)
+                with self.assertRaisesRegex(ValueError, 'storage verification'):
+                    prepare(self.arguments())
+                self.assertFalse(self.arguments().output.exists())
 
     def test_exact_download_layout_and_complete_checksum_table(self):
         args = self.arguments()
@@ -167,6 +265,8 @@ class ReleaseLayoutTests(unittest.TestCase):
             mapping = json.load(archive.extractfile("release-files.json"))
         expected = [item for item in plan["assets"] if item["original"] is not None]
         self.assertEqual(len(mapping["assets"]), 5)
+        self.assertEqual(mapping['firmware_layout'], plan['firmware_layout'])
+        self.assertFalse(mapping['storage_guard'])
         self.assertEqual({item["original"]: item for item in mapping["assets"]},
                          {item["original"]: item for item in expected})
         self.assertEqual(file_snapshot(self.artifacts), originals)

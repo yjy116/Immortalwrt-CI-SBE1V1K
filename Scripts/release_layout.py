@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from collect_artifacts import DEVICE, verify_images
 from release_notes import render_notes
+from build_identity import build_identity
 
 BUILD_TIMEZONE = timezone(timedelta(hours=8))
 
@@ -62,11 +63,32 @@ def identity(args):
     if parsed.hostname != "github.com" or not all(re.fullmatch(r"[\w.-]+", s) for s in components):
         raise ValueError("Source repository or branch cannot be used in release filenames")
     stamp = local_time.strftime("%y.%m.%d-%H.%M.%S")
+    build_record = args.artifacts / "ci-build-identity.json"
+    shared_identity = None
+    if build_record.exists():
+        record = read_json(build_record)
+        try:
+            shared_identity = build_identity(record["build_timestamp"], args.wifi, owner)
+            if any(record.get(key) != value for key, value in shared_identity.items()):
+                raise ValueError("metadata fields differ")
+            if record["source_provenance"]["commit"] != source["commit"]:
+                raise ValueError("source commit differs")
+            instant = datetime.fromisoformat(shared_identity["build_timestamp"].replace("Z", "+00:00"))
+            if instant < created:
+                raise ValueError("timestamp predates the workflow run")
+            if (run.get("status") == "completed" and run.get("updated_at")
+                    and instant > datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00"))):
+                raise ValueError("timestamp is later than the recorded workflow run")
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"Invalid build identity record: {error}") from error
+        local_time = datetime.fromisoformat(shared_identity["build_time"])
+        stamp = local_time.strftime("%y.%m.%d-%H.%M.%S")
     suffix = f"{owner}-{source['branch']}-wifi-{args.wifi}-{stamp}"
     title = f"SBE1V1K-WIFI-{args.wifi.upper()}-{owner}-{source['branch']}-{stamp}"
     return {"title": title, "tag": args.tag, "run_id": run["id"],
             "ci_commit": args.ci_commit, "build_time": local_time.isoformat(),
-            "wifi": args.wifi, "suffix": suffix, "source": source}
+            "wifi": args.wifi, "suffix": suffix, "source": source,
+            "build_identity": shared_identity}
 
 
 def asset_record(path, original=None):
@@ -108,7 +130,8 @@ def archive_records(args, plan, destination):
     target = destination / f"build-records-{plan['title']}.tar.gz"
     images = {item["original"] for item in plan["firmware"]}
     mapping = {key: plan[key] for key in
-               ("title", "tag", "run_id", "ci_commit", "build_time", "wifi", "assets")}
+               ("title", "tag", "run_id", "ci_commit", "build_time", "wifi", "assets",
+                "firmware_layout", "storage_guard")}
     with (target.open("wb") as output,
           gzip.GzipFile(fileobj=output, mode="wb", mtime=0, filename="") as compressed,
           tarfile.open(fileobj=compressed, mode="w") as archive):
@@ -126,10 +149,38 @@ def write_checksums(plan, destination):
     return asset_record(target)
 
 
+def verify_storage_receipt(directory, layout):
+    guard_file = directory / "ci-storage-integration.json"
+    guard = None
+    if guard_file.exists():
+        guard = read_json(guard_file)
+        files = guard.get("files", {})
+        if guard.get("schema") != 1 or set(files) != {"lib/upgrade/platform.sh", "lib/upgrade/sbe1v1k.sh"}:
+            raise ValueError("Invalid storage integration record")
+        if not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in files.values()):
+            raise ValueError("Invalid storage integration file hash")
+    receipt_file = directory / "ci-storage-verification.json"
+    if not receipt_file.exists():
+        return False
+    receipt = read_json(receipt_file)
+    if (guard is None or not (directory / "ci-firmware-layout.json").exists()
+            or receipt.get("schema") != 1
+            or receipt.get("image") != layout["image"]
+            or receipt.get("image_sha256") != digest(directory / layout["image"])
+            or receipt.get("files") != guard["files"]):
+        raise ValueError("Invalid storage verification receipt for the sysupgrade image")
+    return True
+
+
 def prepare(args):
     verify_original(args.artifacts)
-    verify_images(args.artifacts, args.wifi)
+    layout = verify_images(args.artifacts, args.wifi)
+    saved_layout = args.artifacts / "ci-firmware-layout.json"
+    if saved_layout.exists() and read_json(saved_layout) != layout:
+        raise ValueError("Firmware layout report differs from the actual sysupgrade image")
+    guarded = verify_storage_receipt(args.artifacts, layout)
     plan = identity(args)
+    plan.update(firmware_layout=layout, storage_guard=guarded)
     destination = args.output / "assets"
     destination.mkdir(parents=True, exist_ok=False)
     firmware, assets = copy_downloads(args, plan, destination)

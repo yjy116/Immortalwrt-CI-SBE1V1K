@@ -28,6 +28,7 @@ jobs:
     outputs:
       wifi: ${{ steps.select.outputs.wifi }}
       build_attempt: ${{ steps.select.outputs.attempt }}
+      build_timestamp: ${{ steps.select.outputs.build_timestamp }}
       source_commit: ${{ steps.source.outputs.commit }}
       package_snapshots: ${{ steps.source.outputs.packages }}
     steps:
@@ -44,6 +45,8 @@ jobs:
             *) echo 'Unsupported WIFI_MODE' >&2; exit 1 ;;
           esac
           printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          build_timestamp=$(python3 Scripts/build_identity.py timestamp)
+          printf 'build_timestamp=%s\n' "$build_timestamp" >> "$GITHUB_OUTPUT"
       - name: Anchor release tags to this CI revision
         if: ${{ !inputs.CONFIG_ONLY && inputs.PUBLISH }}
         env:
@@ -77,6 +80,7 @@ jobs:
       source_snapshot: ${{ needs.matrix.outputs.source_commit }}
       package_snapshots: ${{ needs.matrix.outputs.package_snapshots }}
       build_attempt: ${{ needs.matrix.outputs.build_attempt }}
+      build_timestamp: ${{ needs.matrix.outputs.build_timestamp }}
 
   release:
     if: ${{ !inputs.CONFIG_ONLY && inputs.PUBLISH }}

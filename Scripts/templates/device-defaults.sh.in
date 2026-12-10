@@ -1,0 +1,139 @@
+#!/bin/sh
+# Apply only pristine defaults; do not restart services or change partitions.
+ROOT=''
+umask 077
+
+[ "$(cat "$ROOT/tmp/sysinfo/board_name" 2>/dev/null)" = 'askey,sbe1v1k' ] || exit 0
+
+shadow_snapshot=''
+shadow_new=''
+profile_new=''
+uci_savedir=''
+cleanup() {
+	[ -z "$shadow_snapshot" ] || rm -f "$shadow_snapshot"
+	[ -z "$shadow_new" ] || rm -f "$shadow_new"
+	[ -z "$profile_new" ] || rm -f "$profile_new"
+	if [ -n "$uci_savedir" ]; then
+		rm -f "$uci_savedir/fstab" "$uci_savedir/qbittorrent"
+		rmdir "$uci_savedir"
+	fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+config() {
+	uci -q -c "$ROOT/etc/config" -t "$uci_savedir" "$@"
+}
+
+set_root_password() {
+	local shadow="$ROOT/etc/shadow" state
+	[ -d "$ROOT/etc" ] && [ ! -L "$ROOT/etc" ] || return 1
+	[ -f "$shadow" ] && [ ! -L "$shadow" ] || return 1
+	shadow_snapshot="$(mktemp "$ROOT/etc/.shadow.sbe1v1k.XXXXXX")" || return 1
+	cp "$shadow" "$shadow_snapshot" || return 1
+	state="$(awk -F: '$1 == "root" { count++; if (NF != 9) bad=1; if ($2 != "") set=1 }
+		END { if (count != 1 || bad) exit 1; print set ? "preserve" : "empty" }' "$shadow_snapshot")" || return 1
+	case "$state" in empty) ;; preserve) return 0;; *) return 1;; esac
+	shadow_new="$(mktemp "$ROOT/etc/.shadow.sbe1v1k.XXXXXX")" || return 1
+	awk -F: -v OFS=: -v password='@@ROOT_PASSWORD_HASH@@' '
+		$1 == "root" { $2=password } { print }' "$shadow_snapshot" > "$shadow_new" || return 1
+	# Check every line and every other field before replacing the live file.
+	awk -F: 'NR == FNR { old[FNR]=$0; count=FNR; next }
+		{ if ($1 == "root") {
+			split(old[FNR], fields, ":"); if (NF != 9 || $2 == "" || fields[2] != "") bad=1;
+			for (i=1; i<=9; i++) if (i != 2 && $i != fields[i]) bad=1
+		} else if ($0 != old[FNR]) bad=1; seen=FNR }
+		END { if (bad || seen != count) exit 1 }' "$shadow_snapshot" "$shadow_new" || return 1
+	chmod 600 "$shadow_new" && chown 0:0 "$shadow_new" || return 1
+	# First-boot runs before services; also detect an intervening password edit.
+	cmp -s "$shadow_snapshot" "$shadow" || return 1
+	mv -f "$shadow_new" "$shadow" || return 1
+	shadow_new=''
+}
+
+set_mount_defaults() {
+	[ ! -s "$ROOT/tmp/.uci/fstab" ] || return 0
+	[ -f "$ROOT/etc/config/fstab" ] && [ ! -L "$ROOT/etc/config/fstab" ] || return 1
+	if ! config get 'fstab.@global[0]' >/dev/null 2>&1; then
+		config add fstab global >/dev/null || return 1
+	fi
+	config set 'fstab.@global[0].anon_mount=0' &&
+		config set 'fstab.@global[0].auto_mount=1' && config commit fstab
+}
+
+ensure_directory() {
+	local directory="$1" mode="$2"
+	[ ! -L "$directory" ] || return 1
+	if [ -e "$directory" ]; then
+		[ -d "$directory" ]
+	else
+		mkdir "$directory" || return 1
+		if ! { chmod "$mode" "$directory" && chown 0:0 "$directory"; }; then
+			rmdir "$directory"
+			return 1
+		fi
+	fi
+}
+
+initialize_qbittorrent() {
+	local configured digest current profile="$ROOT/etc/qbittorrent/qBittorrent/config/qBittorrent.conf"
+	[ -x "$ROOT/usr/bin/qbittorrent-nox" ] || return 0
+	# -t isolates new deltas but UCI can still read existing pending changes.
+	[ ! -s "$ROOT/tmp/.uci/qbittorrent" ] || return 0
+	configured="$(config get qbittorrent.config.profile_dir 2>/dev/null)"
+	case "$configured" in ''|/etc/qbittorrent) ;; *) return 0;; esac
+	[ ! -e "$profile" ] && [ ! -L "$profile" ] || return 0
+	[ -f "$ROOT/etc/config/qbittorrent" ] && [ ! -L "$ROOT/etc/config/qbittorrent" ] || return 1
+	[ "$(config get qbittorrent.config)" = qbittorrent ] || return 1
+	ensure_directory "$ROOT/etc/qbittorrent" 750 &&
+		ensure_directory "$ROOT/etc/qbittorrent/qBittorrent" 750 &&
+		ensure_directory "$ROOT/etc/qbittorrent/qBittorrent/config" 750 &&
+		ensure_directory "$ROOT/srv" 755 &&
+		ensure_directory "$ROOT/srv/downloads" 750 &&
+		ensure_directory "$ROOT/srv/downloads/.incomplete" 750 || return 1
+	profile_new="$(mktemp "$ROOT/etc/qbittorrent/qBittorrent/config/.qBittorrent.conf.XXXXXX")" || return 1
+	cat > "$profile_new" <<'PROFILE' || return 1
+[LegalNotice]
+Accepted=true
+
+[BitTorrent]
+Session\DefaultSavePath=/srv/downloads
+Session\TempPath=/srv/downloads/.incomplete
+Session\TempPathEnabled=true
+Session\Preallocation=false
+Session\QueueingSystemEnabled=true
+Session\MaxActiveDownloads=1
+Session\MaxActiveUploads=1
+Session\MaxActiveTorrents=2
+Session\MaxConnections=100
+Session\MaxConnectionsPerTorrent=40
+
+[Preferences]
+WebUI\Username=admin
+WebUI\Password_PBKDF2="@ByteArray(@@QBT_PASSWORD_PBKDF2@@)"
+WebUI\AuthSubnetWhitelistEnabled=false
+WebUI\CSRFProtection=true
+WebUI\ClickjackingProtection=true
+WebUI\UseUPnP=false
+PROFILE
+	chmod 600 "$profile_new" && chown 0:0 "$profile_new" || return 1
+	digest="$(sha256sum "$profile_new")" || return 1
+	digest="${digest%% *}"
+	# Hard-linking creates the final name atomically and never overwrites it.
+	ln "$profile_new" "$profile" || return 1
+	if ! { config set qbittorrent.config.enabled=1 &&
+		config set qbittorrent.config.port=8080 &&
+		config set qbittorrent.config.profile_dir=/etc/qbittorrent && config commit qbittorrent; }; then
+		# Only undo the profile created above, and only while it is unchanged.
+		current="$(sha256sum "$profile")" || return 1
+		[ "${current%% *}" != "$digest" ] || rm -f "$profile"
+		return 1
+	fi
+}
+
+set_root_password || exit 1
+# Keep failed changes out of /tmp/.uci, which S10boot commits globally.
+uci_savedir="$(mktemp -d "$ROOT/tmp/.sbe1v1k-uci.XXXXXX")" || exit 1
+set_mount_defaults || exit 1
+initialize_qbittorrent || exit 1
+exit 0
