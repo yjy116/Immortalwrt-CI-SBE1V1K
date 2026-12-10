@@ -29,6 +29,7 @@ uci() {
   case "$*" in
     'get honk.main.enabled'|'-q get honk.main.enabled') command cat "$TEST_DIR/enabled" ;;
     set\ honk.main.enabled=*) printf '%s\n' "${2#*=}" > "$TEST_DIR/enabled" ;;
+    'set honk.main.boot_enabled=1') echo 1 > "$TEST_DIR/boot-enabled" ;;
     'commit honk') echo commit >> "$TEST_DIR/rpc-effects" ;;
     *) echo "unexpected UCI operation: $*" >&2; return 99 ;;
   esac
@@ -37,7 +38,8 @@ logger() { :; }
 procd_open_instance() { echo launch >> "$TEST_DIR/effects"; }
 procd_set_param() { :; }
 procd_close_instance() { return "${close_status:-0}"; }
-control_fixture() { :; }
+control_fixture() { [ "$1" = preflight ] && return "${preflight_status:-0}"; }
+honk_rc_enable() { touch "$TEST_DIR/rc-enabled"; }
 honk_core_fixture() { echo '{}'; }
 jsonfilter() {
   case "$*" in
@@ -72,18 +74,20 @@ start() {
 
 check_service() (
   EXPECT_ENABLED=$1 EXPECT_INITIALIZED=$2 action=$3
+  ROUTER_STATE=clear LINK_DAE0=0 LINK_DAE0PEER=0 NETNS_STATE=0
+  source "$FIXTURES/honk_lifecycle.sh"
   printf '%s\n' "$EXPECT_ENABLED" > "$TEST_DIR/enabled"
   : > "$TEST_DIR/effects"
   load_init
   result=0
   "$action" || result=$?
-  if [ "$EXPECT_ENABLED:$EXPECT_INITIALIZED" = 1:1 ]; then
+  if [ "$EXPECT_ENABLED" = 1 ] && [ "${preflight_status:-0}" = 0 ]; then
     { [ "$result" = 0 ] && grep -qx launch "$TEST_DIR/effects"; } || {
-      echo "enabled service failed to launch: $action"; return 1;
+      echo "enabled service failed to launch: $action initialized=$EXPECT_INITIALIZED"; return 1;
     }
   else
     [ ! -s "$TEST_DIR/effects" ] || {
-      echo "disabled/uninitialized service launched: $action"; return 1;
+      echo "unexpected launch: $action enabled=$EXPECT_ENABLED initialized=$EXPECT_INITIALIZED preflight=${preflight_status:-0}"; return 1;
     }
   fi
   [ "$(command cat "$TEST_DIR/enabled")" = "$1" ]
@@ -95,6 +99,7 @@ for action in start boot; do
   check_service 0 1 "$action"
   check_service 1 0 "$action"
   check_service 1 1 "$action"
+  preflight_status=1 check_service 1 0 "$action"
 done
 
 expected_restart_effects() {
@@ -142,12 +147,15 @@ for action in restart reload_service; do
 done
 
 # Exercise actual RPC case arms, not rewritten enable/disable logic.
-sed '/^case "\$1" in$/,$d' "$RPC" | sed '\|^\. /|d' > "$TEST_DIR/rpc-functions"
+sed -e '/^case "\$1" in$/,$d' -e '\|^\. /|d' \
+  -e 's|/etc/init.d/honk enable|honk_rc_enable|g' "$RPC" > "$TEST_DIR/rpc-functions"
 sed -n '/^case "\$1" in$/,$p' "$RPC" > "$TEST_DIR/rpc-dispatch"
 pidof() { return 1; }
 
 check_rpc() (
   printf '%s\n' "$1" > "$TEST_DIR/enabled"
+  echo 0 > "$TEST_DIR/boot-enabled"
+  rm -f "$TEST_DIR/rc-enabled"
   : > "$TEST_DIR/rpc-effects"
   source "$TEST_DIR/rpc-functions"
   begin_mutation() { :; }
@@ -161,12 +169,18 @@ check_rpc() (
   source "$TEST_DIR/rpc-dispatch"
 )
 
+check_enabled_after_rpc() {
+  [ "$(command cat "$TEST_DIR/enabled")" = 1 ]
+  [ "$(command cat "$TEST_DIR/boot-enabled")" = 1 ]
+  [ -f "$TEST_DIR/rc-enabled" ]
+}
+
 check_rpc 0 restart
-[ "$(command cat "$TEST_DIR/enabled")" = 1 ]
+check_enabled_after_rpc
 grep -qx restart "$TEST_DIR/rpc-effects"
 grep -qx commit "$TEST_DIR/rpc-effects"
 check_rpc 0 start
-[ "$(command cat "$TEST_DIR/enabled")" = 1 ]
+check_enabled_after_rpc
 grep -qx launch "$TEST_DIR/rpc-effects"
 check_rpc 1 restart
 [ "$(command cat "$TEST_DIR/enabled")" = 1 ]

@@ -37,7 +37,7 @@ pidof() {
 }
 ip() {
   case "$*" in
-    'link show dae0') [ "$LINK_DAE0" = 1 ] ;;
+    'link show dae0'|'link show dev dae0') [ "$LINK_DAE0" = 1 ] ;;
     'link show dae0peer') [ "$LINK_DAE0PEER" = 1 ] ;;
     'link del dae0') LINK_DAE0=0; echo 'delete-link dae0' >> "$TEST_DIR/effects" ;;
     'link del dae0peer') LINK_DAE0PEER=0; echo 'delete-link dae0peer' >> "$TEST_DIR/effects" ;;
