@@ -8,6 +8,8 @@ import shutil
 from pathlib import Path
 
 from integrate_local import verify_local_packages
+from firmware_layout import inspect_sysupgrade
+from integrate_storage import verify_storage
 
 DEVICE = "askey_sbe1v1k"
 REQUIRED_PACKAGES = {
@@ -49,6 +51,8 @@ def verify_images(target, wifi):
     if len(manifests) != 1:
         raise ValueError(f"Expected one firmware manifest, got {manifests}")
     verify_manifest(manifests[0], wifi)
+    sysupgrade = next(name for name in images if name.endswith('-squashfs-sysupgrade.bin'))
+    return inspect_sysupgrade(target / sysupgrade)
 
 
 def collect(args):
@@ -56,12 +60,20 @@ def collect(args):
     records = [".config", "ci-source.json", "ci-feeds.json", "ci-packages.json", "ci-diffconfig.txt"]
     for name in records:
         shutil.copy2(args.source / name, args.output / ("config.txt" if name == ".config" else name))
-    for name in ("backend-components.json", "package-integration.json", "local-packages.json", "cache.json"):
+    for name in ("backend-components.json", "package-integration.json", "local-packages.json", "storage-integration.json", "cache.json"):
         shutil.copy2(args.source / "ci-build" / name, args.output / f"ci-{name}")
     if not args.config_only:
         target = args.source / "bin/targets/qualcommbe/ipq95xx"
-        verify_images(target, args.wifi)
+        layout = verify_images(target, args.wifi)
         verify_local_packages(target, args.source / "ci-build/local-packages.json")
+        storage = verify_storage(target, args.source / "ci-build/storage-integration.json",
+                                 args.source / "staging_dir/host/bin/unsquashfs")
+        (args.output / "ci-storage-verification.json").write_text(
+            json.dumps(storage, indent=2) + "\n", encoding="utf-8")
+        (args.output / "ci-firmware-layout.json").write_text(
+            json.dumps(layout, indent=2) + "\n", encoding="utf-8")
+        print(f"Image capacity matches: {', '.join(layout['compatible_layouts'])}; "
+              f"kernel={layout['kernel_bytes']} bytes, rootfs={layout['rootfs_bytes']} bytes")
         for path in target.iterdir():
             if path.is_dir():
                 shutil.make_archive(str(args.output / path.name), "gztar", root_dir=path)

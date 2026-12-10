@@ -26,6 +26,29 @@ def package_info(directory):
     return entries["kernel"].split("~", 1)[0], " ".join(plugins)
 
 
+def layout_notes(plan):
+    report = plan.get("firmware_layout")
+    if not report:
+        return "**缺少分区兼容性报告；刷写前必须核对实际分区和镜像大小。**"
+    layouts = report["compatible_layouts"]
+    if layouts == ["large"]:
+        heading = "**本镜像需要 large 大分区布局；不能刷入 mainline 的 7 MiB / 122 MiB 分区。**"
+    else:
+        heading = f"**镜像格式与容量匹配的布局：{' / '.join(layouts)}。**"
+    sizes = (f"内核 {report['kernel_bytes'] / BYTES_PER_MIB:.2f} MiB；"
+             f"rootfs {report['rootfs_bytes'] / BYTES_PER_MIB:.2f} MiB。")
+    runtime = ("本构建已核验 sysupgrade 中的分区升级保护脚本；运行本固件后发起的升级，会识别实际布局并在写入前检查容量。"
+               if plan.get("storage_guard") else
+               "此旧构建没有分区升级保护记录；容量匹配不能据此确认 large 布局下的系统内升级安全。")
+    return (f"{heading}\n\n{sizes} {runtime}\n\n"
+            "首次安装由当前正在运行的旧系统执行，待刷入镜像中的新保护尚未生效。"
+            "旧系统若仍硬编码 0:HLOS，不能用它在 large 布局下升级；应先备份，"
+            "通过支持实际布局的 HTTP Recovery 安装，并核对页面目标分区和本报告。\n\n"
+            "布局迁移会改写分区表与启动环境，必须先备份并准备串口恢复；本固件不会自动迁移。"
+            "HTTP Recovery 使用 sysupgrade.bin；不要上传 rootfs-only 的 factory.bin 或 initramfs.itb。"
+            "较新版恢复页面若要求声明镜像布局，按本报告和设备实际布局选择；下拉选择不会转换镜像。")
+
+
 def render_notes(args, plan):
     kernel, plugins = package_info(args.artifacts)
     source = plan["source"]
@@ -40,6 +63,8 @@ def render_notes(args, plan):
 {firmware_links(args, plan)}
 
 [SHA256 校验表]({download_url(args, plan['checksum_file'])}) · [编译配置]({download_url(args, config['name'])})
+
+{layout_notes(plan)}
 
 源码：{source['repository']}
 分支：{source['branch']}

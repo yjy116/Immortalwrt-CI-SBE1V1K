@@ -13,6 +13,7 @@ from collect_artifacts import IMAGE_SUFFIXES, REQUIRED_PACKAGES, WIRELESS_PACKAG
 from configure import DEVICE_SYMBOL, parse_config, verify
 from defaults import LAN_IP, apply_defaults
 from install_feeds import selected_packages
+from test_storage_pipeline import image_tar
 
 
 class ConfigTests(unittest.TestCase):
@@ -147,6 +148,9 @@ class ArtifactTests(unittest.TestCase):
             name = f"immortalwrt-qualcommbe-ipq95xx-askey_sbe1v1k{suffix}"
             content = suffix.encode()
             (self.target / name).write_bytes(content)
+            if 'sysupgrade' in suffix:
+                image_tar(self.target / name)
+                content = (self.target / name).read_bytes()
             self.images.append({"name": name, "sha256": hashlib.sha256(content).hexdigest()})
         self.write_profile()
 

@@ -60,6 +60,23 @@ VIKINGYFY 的 `owrt` 与 `main` 均包含 SBE1V1K，但无线固件、target 默
 
 原生升级逻辑使用 eMMC 分区 `0:HLOS`、`rootfs` 和 `rootfs_data`。这些名称不代表可以在未知安装状态下直接手动写入；升级必须符合该设备的安装状态与官方流程。
 
+### HTTP Recovery 布局与升级保护
+
+2026-12-10 检查到一份 WiFi 固件的 sysupgrade tar 内核为 8,111,796 字节（约 7.74 MiB），rootfs 为 217,710,592 字节（约 207.63 MiB）。设备恢复页面显示原厂兼容 `mainline`，内核上限 7 MiB、rootfs 上限 122 MiB；两项均超限。总 eMMC 为 8 GB 并不意味着现有 rootfs 分区能使用全部空间。
+
+[HTTP U-Boot 的 large 布局](https://github.com/YYH2913/http-uboot/blob/sbe1v1k/README.md#supported-partition-layouts)使用 32 MiB 的 `kernel`、1 GiB 的 `rootfs` 和剩余 `rootfs_data`。迁移会更改 GPT、chainloader 位置与原厂启动环境。容量可容纳镜像，不等同于实机启动已经验证；不应在未备份和未准备串口恢复时直接点击迁移。
+
+本仓库对新构建做以下处理，不删除插件，不修改设备树：
+
+- `Scripts/integrate_storage.py` 为 Askey 单独集成 `/lib/upgrade/sbe1v1k.sh`。按实际 GPT 标签及几何识别 mainline/large，拒绝未知布局；Askey 从原来的 Arista 共用升级分支拆出，其他设备继续原行为。
+- 在 `platform_check_image` 和实际升级入口再次校验 sysupgrade 结构及目标容量。large 写 `kernel`，mainline 写 `0:HLOS`，均使用 `rootfs`、`rootfs_data`。失败发生在任何系统分区写入之前，不通过 `sysupgrade -F` 绕过该保护。
+- `Scripts/firmware_layout.py` 解析未压缩 tar 的 CONTROL、kernel、root，检查 FIT 默认内核配置及数据哈希、SquashFS 头、重复/缺失/截断成员及容量。mainline/large 的容量结果写入 `ci-firmware-layout.json`，包含 tar 开销后的上传总量也受限制。运行时预检负责布局、容量与归档基础检查，不重做 CI 的完整 FIT 内容校验，也不能证明任意外部固件可启动。
+- 产物校验用构建工具链的 `unsquashfs` 实读 factory 和实际 sysupgrade root 内的升级 helper、platform 脚本并核对 SHA256；`ci-storage-integration.json` 保存源码集成记录，`ci-storage-verification.json` 将成品脚本哈希绑定到 sysupgrade 哈希。发布阶段复核镜像与记录一致；旧构建只有源码记录也不能声称保护已打入镜像。补发的 `release-files.json` 保存重新计算的容量报告和保护验证状态。
+
+HTTP Recovery 的 Firmware 页面应使用匹配布局的 `squashfs-sysupgrade.bin`。较新的恢复界面可能要求为没有布局标记的通用 tar 显式选择 mainline 或 large；按产物报告和设备实际布局选择，此选择不会改造固件。`factory.bin` 只有 rootfs，开头为 `hsqs`；它不是恢复页面要求的“FIT 内核加指定边界处 SquashFS”raw recovery 镜像。initramfs 用于 RAM 启动，也不应上传到 Firmware 作为永久系统镜像。
+
+已下载、已安装的旧版固件不会因 CI 仓库更新而获得这些升级检查。新固件需要重新构建；首次装入时使用与实际布局匹配的恢复路径。此改动不提供自动分区、不写 boot0/boot1、不执行设备刷写。
+
 首次支持提交给出的安装流程需要串口和 eMMC glitch，并明确要求完整备份 eMMC。该操作可能损坏或覆盖 bootloader。尤其在 glitch 后 eMMC 访问异常时，从 U-Boot 保存环境可能写错闪存位置；上游要求持久环境修改在 Linux 中进行。原厂系统再次完整启动还可能恢复默认 U-Boot 环境。
 
 本仓库仅制作固件，不执行设备刷写，不提供危险的通用写盘或 U-Boot 命令。首次安装、已有系统升级和恢复应分别参照设备官方文档，确认适用的硬件与安装状态。

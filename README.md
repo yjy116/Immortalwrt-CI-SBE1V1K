@@ -85,6 +85,21 @@ Honk 清理共享网络资源前会检查 DAE/DAED，避免破坏仍在运行的
 
 **首次安装涉及设备专用的串口、eMMC 与启动环境操作。** 请先阅读 [设备说明](docs/DEVICE.md) 和其中的官方来源；本仓库不提供一键刷机脚本。编译成功仅证明构建完成，不代表实机启动、网络、无线或升级验证通过。
 
+## HTTP U-Boot 分区兼容性
+
+使用 [SBE1V1K HTTP Recovery](https://github.com/YYH2913/http-uboot/tree/sbe1v1k) 时，应选择 `squashfs-sysupgrade.bin`。`factory.bin` 是单独的 SquashFS rootfs，`initramfs-uImage.itb` 是 RAM 启动镜像，两者都不是该页面所需的系统升级包。
+
+| 实际布局 | 内核分区 | rootfs 分区 | HTTP 总上传上限 |
+| --- | --- | --- | --- |
+| `mainline` 原厂兼容布局 | `0:HLOS`，7 MiB | 122 MiB | 129 MiB，包含 tar 开销 |
+| `large` 大分区布局 | `kernel`，32 MiB | 1 GiB | 1 GiB，包含 tar 开销 |
+
+CI 会解析实际 sysupgrade tar，检查设备标识、成员格式及各分区容量，并生成 `ci-firmware-layout.json`。没有任何兼容布局的镜像会使构建失败。Release 顶部显示兼容布局和实际内核/rootfs 大小；**如果显示“需要 large 大分区布局”，不能直接刷入 mainline**，也不能通过改文件名或放宽网页限制解决。报告保存在 Actions Artifact 和 Release 的构建记录归档中。
+
+本仓库为新固件加入 SBE1V1K 专用升级检查：按实际 eMMC 标签与位置区分两种布局，在写入前检查归档与容量，large 使用 `kernel`，mainline 使用 `0:HLOS`。构建结束后从实际 sysupgrade 内的 SquashFS 读取并核验升级脚本，将脚本和镜像哈希绑定到 `ci-storage-verification.json`；源文件集成记录单独保存在 `ci-storage-integration.json`。该保护不会回补到已安装的旧固件；旧系统的 `sysupgrade` 仍可能硬编码 `0:HLOS`。运行时预检不替代 CI 中的 FIT 内容校验或实机启动验证。
+
+保留现有插件及依赖。若要精简，须先提供插件和依赖的占用列表，再由使用者确定删除项目。布局迁移是另一个会改写 GPT 和启动环境的操作，必须先备份、准备串口恢复并核对固件；本仓库不自动迁移设备。详见 [设备说明](docs/DEVICE.md#http-recovery-布局与升级保护)。
+
 ## 修改配置
 
 在 `Config/` 中调整编译选项，在 `Scripts/defaults.py` 中设置默认 IP、主机名和主题。LAN 地址和主机名只修改上游生成默认值，保留配置升级时不会由本仓库脚本重置。Vantage 首次注册沿用其上游行为，可能切换已有主题。修改后运行静态检查；完整构建会先展开并验证配置，确认所需软件包没有被依赖解析取消。`CONFIG_ONLY=true` 可用于单独诊断，无需每次重复运行。
@@ -95,7 +110,7 @@ Honk 清理共享网络资源前会检查 DAE/DAED，避免破坏仍在运行的
 
 只安装选中插件及其递归依赖，外部包的官方 feed / host 依赖列在 `Config/packages.json` 的 `feed_dependencies` 中。不安装无关的软件包集合；Kconfig 输出错误时，即使命令返回零也会使配置验证失败。
 
-请保留 SBE1V1K 的原生设备树、校准数据处理、网口定义和 eMMC 升级逻辑。参考仓库中针对 CR1000A 的设备修补不能直接用于本机型。
+请保留 SBE1V1K 的原生设备树、校准数据处理和网口定义。eMMC 写入仍使用上游实现，仅在 SBE1V1K 入口增加布局识别与镜像预检；其他机型不变。参考仓库中针对 CR1000A 的设备修补不能直接用于本机型。
 
 ## 来源
 
