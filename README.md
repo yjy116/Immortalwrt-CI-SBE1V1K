@@ -2,6 +2,12 @@
 
 为 Askey / Spectrum **SBE1V1K（RTQ7300T）** 编译 ImmortalWrt 固件的 GitHub Actions 仓库。参考 [Immortalwrt-CI-CR1000A-OWRT](https://github.com/yjy116/Immortalwrt-CI-CR1000A-OWRT)，使用同一源码分支 [yjy116/immortalwrt:owrt](https://github.com/yjy116/immortalwrt/tree/owrt)，其直接上游为 [VIKINGYFY/immortalwrt:owrt](https://github.com/VIKINGYFY/immortalwrt/tree/owrt)。设备目标为 `qualcommbe/ipq95xx`。
 
+## 实机验证
+
+2026 年 12 月 12 日，用户确认 **WiFi 版和无 WiFi 版均已成功刷入 SBE1V1K 实机，使用正常**。两版的 LuCI 编译标识均为 `yjy116-26.12.12-08.33.03`，均需 `large` 大分区布局。
+
+[WiFi 版下载](https://github.com/yjy116/Immortalwrt-CI-SBE1V1K/releases/tag/sbe1v1k-wifi-yes-48906570035-1) · [无 WiFi 版下载](https://github.com/yjy116/Immortalwrt-CI-SBE1V1K/releases/tag/sbe1v1k-wifi-no-48906570035-1) · [实机验证记录](docs/DEVICE.md#实机验证记录)
+
 ## 默认设置
 
 | 项目 | 配置 |
@@ -93,7 +99,7 @@ qBittorrent 下载到持久的 `/srv/downloads`，未完成文件在 `.incomplet
 | `squashfs-sysupgrade`（`.bin`） | 已按适用流程安装 OpenWrt / ImmortalWrt 后的系统升级 |
 | `squashfs-factory`（`.bin`） | 上游生成的 rootfs 镜像，不能按名称推断为原厂 Web 可直接刷入的固件 |
 
-**首次安装涉及设备专用的串口、eMMC 与启动环境操作。** 请先阅读 [设备说明](docs/DEVICE.md) 和其中的官方来源；本仓库不提供一键刷机脚本。编译成功仅证明构建完成，不代表实机启动、网络、无线或升级验证通过。
+**首次安装涉及设备专用的串口、eMMC 与启动环境操作。** 请先阅读 [设备说明](docs/DEVICE.md) 和其中的官方来源。本仓库不提供一键刷机脚本。各版本的实机使用情况见[实机验证记录](docs/DEVICE.md#实机验证记录)。
 
 ## HTTP U-Boot 分区兼容性
 

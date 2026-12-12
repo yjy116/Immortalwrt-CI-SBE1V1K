@@ -109,11 +109,22 @@ HTTP Recovery 的 Firmware 页面应使用匹配布局的 `squashfs-sysupgrade.b
 
 来源：[owrt 镜像构建实现](https://github.com/yjy116/immortalwrt/blob/a8d4a44c8ede4c703e8866fbf709b34dd1506294/target/linux/qualcommbe/image/Makefile)、[owrt eMMC 升级实现](https://github.com/yjy116/immortalwrt/blob/a8d4a44c8ede4c703e8866fbf709b34dd1506294/target/linux/qualcommbe/ipq95xx/base-files/lib/upgrade/platform.sh)、[官方设备页](https://openwrt.org/toh/askey/sbe1v1k)、[官方支持提交内的安装说明](https://github.com/openwrt/openwrt/commit/31c49dd07660a8c9a3b8a34f6fb66ec37244c948)。此次直接读取 Wiki 被 Anubis 拒绝；以上安装事实以官方源码提交为核验依据。
 
+## 实机验证记录
+
+2026 年 12 月 12 日，用户反馈了以下两版固件在 SBE1V1K 实机上的验证结果。
+
+| 固件版本 | 实机刷入 | 使用情况 |
+| --- | --- | --- |
+| [WiFi 版](https://github.com/yjy116/Immortalwrt-CI-SBE1V1K/releases/tag/sbe1v1k-wifi-yes-48906570035-1) | 成功 | 正常 |
+| [无 WiFi 版](https://github.com/yjy116/Immortalwrt-CI-SBE1V1K/releases/tag/sbe1v1k-wifi-no-48906570035-1) | 成功 | 正常 |
+
+两版来自[同一次构建](https://github.com/yjy116/Immortalwrt-CI-SBE1V1K/actions/runs/48906570035)，LuCI 编译标识均为 `yjy116-26.12.12-08.33.03`，镜像均要求 `large` 大分区布局。构建使用 [CI 提交 `9b74d88`](https://github.com/yjy116/Immortalwrt-CI-SBE1V1K/commit/9b74d887428bb1a98a1889e1d2537428cb1aa94a) 和 [`owrt` 源码提交 `60232ef`](https://github.com/yjy116/immortalwrt/commit/60232ef53207118d3b48bab1565d35d94539b630)。
+
 ## 支持与验证限制
 
 - `owrt` 使用定制无线固件和内核补丁；官方 OpenWrt 或其他分支的成功报告、已知问题和修复状态不能直接代表本版本。需要针对产物记录实际源码提交和实机表现。
 - 包含 PPE 驱动及 ath12k direct-switch 支持，不能替代吞吐、稳定性或流量实际卸载的测试；本仓库不据软件包选择声称已经达到硬件转发性能。
-- 静态检查只验证仓库规则、脚本和工作流结构；配置检查只验证所选目标与软件包能否解析；完整编译成功证明产物生成。以上均不等同于实机启动、四网口、三频无线、温控、恢复或升级验证。
-- 本文不声称本仓库固件已经完成实机验证。下载后应核对 `sha256sums`，并结合本次运行日志、源码提交与构建记录判断具体版本。
+- CI 分别检查仓库规则、构建配置和固件产物。上述实机反馈仅覆盖表中两个版本的刷入和正常使用。四网口、三频无线、温控、恢复和升级等专项测试需要单独记录。
+- 下载后请核对发布页的 SHA256 校验表，并结合运行日志、源码提交与构建记录确认具体版本。
 
-OpenWrt 于 2026-08-23 合入 [SBE1V1K 支持提交](https://github.com/openwrt/openwrt/commit/31c49dd07660a8c9a3b8a34f6fb66ec37244c948)，其官方 snapshot 也已有对应镜像；本仓库实际使用的是源自 VIKINGYFY 的 `yjy116/immortalwrt:owrt`，仍需独立完成构建与设备验证。
+OpenWrt 于 2026-08-23 合入 [SBE1V1K 支持提交](https://github.com/openwrt/openwrt/commit/31c49dd07660a8c9a3b8a34f6fb66ec37244c948)，其官方 snapshot 也已有对应镜像。本仓库使用源自 VIKINGYFY 的 `yjy116/immortalwrt:owrt`，后续版本的实机验证结果按构建标识分别记录。
