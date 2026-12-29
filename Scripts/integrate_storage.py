@@ -28,14 +28,17 @@ SEPARATE = '''\taskey,sbe1v1k)
 \t\tsbe1v1k_do_upgrade "$1" || exit 1
 \t\t;;
 ''' + GROUP.replace("arista,c-460|\\\n\taskey,sbe1v1k)", "arista,c-460)")
-# Upstream blob 919e56b913015113ee9752159ac47e2f9efca0ce on owrt.
-UPSTREAM_SHA256 = "7c7f3f875b1a64514e4ff5da575920f3036965da27b4960ae537eec5c5e3d113"
+# The JioRouter NAND additions leave the Askey eMMC routing unchanged.
+AUDITED_PLATFORM_SHA256 = {
+    "7c7f3f875b1a64514e4ff5da575920f3036965da27b4960ae537eec5c5e3d113",  # owrt blob 919e56b9
+    "8a1bff54b7ea0b54cd587a372156143d27fa66586c097483657caef599002f99",  # owrt blob da185633
+}
 
 
 def patched_platform(original):
     """Only accept the audited branch shape, including on repeated integration."""
     upstream = original.replace(CHECK_GUARDED, CHECK).replace(SEPARATE, GROUP)
-    if hashlib.sha256(upstream.encode()).hexdigest() != UPSTREAM_SHA256:
+    if hashlib.sha256(upstream.encode()).hexdigest() not in AUDITED_PLATFORM_SHA256:
         raise ValueError("Unrecognized upstream ipq95xx platform.sh; review SBE1V1K upgrade routing")
     patched = upstream.replace(CHECK, CHECK_GUARDED).replace(GROUP, SEPARATE)
     if original not in (upstream, patched):
