@@ -115,7 +115,8 @@ class HonkSourceRecipeTests(unittest.TestCase):
         for name, fields in files.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("".join(f"{key}?={value}\n" for key, value in fields.items()), encoding="utf-8")
+            lines = (f"{key}?={value}\n" for key, value in fields.items() if value is not None)
+            path.write_text("".join(lines), encoding="utf-8")
         config = self.root / "honk/files/honk.config"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text("option enabled '0'\noption initialized '0'\n", encoding="utf-8")
@@ -136,6 +137,14 @@ class HonkSourceRecipeTests(unittest.TestCase):
         result = BACKENDS.inspect_honk(self.root)
         self.assertEqual(result["honk"]["fields"]["HONK_SOURCE_TAG"], "source-12345678")
 
+    def test_aarch64_release_does_not_require_unpublished_archives(self):
+        for omitted in ({"HONK_HASH_ARMV7": None}, {"HONK_HASH_ARMV7": None, "HONK_HASH_X86_64": None}):
+            with self.subTest(omitted=omitted):
+                self.write_recipes(omitted)
+                fields = BACKENDS.inspect_honk(self.root)["honk"]["fields"]
+                self.assertIn("HONK_HASH_AARCH64", fields)
+                self.assertTrue(omitted.keys().isdisjoint(fields))
+
     def test_unversioned_or_malformed_source_tag_is_rejected(self):
         for tag in ("", "main", "latest", "source-verified", "source-verified-2026111", "source-123/other"):
             with self.subTest(tag=tag):
@@ -151,7 +160,11 @@ class HonkSourceRecipeTests(unittest.TestCase):
     def test_verified_release_still_requires_commit_and_archive_hashes(self):
         cases = (
             ({"CORE_COMMIT": "main"}, {}, "Invalid Honk core commit"),
+            ({"HONK_HASH_AARCH64": None}, {}, "Invalid Honk AARCH64 SHA-256"),
             ({"HONK_HASH_AARCH64": "skip"}, {}, "Invalid Honk AARCH64 SHA-256"),
+            ({"HONK_HASH_ARMV7": "skip"}, {}, "Invalid Honk ARMV7 SHA-256"),
+            ({"HONK_ASSET_ARMV7": "honk-armv7.tar.gz", "HONK_HASH_ARMV7": None}, {},
+             "Invalid Honk ARMV7 SHA-256"),
             ({}, {"PKG_HASH": "skip"}, "Invalid Doona archive SHA-256"),
             ({}, {"PKG_SOURCE": "doona-latest.tar.gz"}, "not content-addressed"),
         )

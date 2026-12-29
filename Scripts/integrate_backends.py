@@ -64,8 +64,11 @@ def inspect_honk(directory: Path) -> dict:
             "Honk requires a versioned source release tag")
     require(ui_values.get("HONK_SOURCE_TAG") == tag, "Honk/Doona source tags differ")
     require(bool(re.fullmatch(r"[0-9a-f]{40}", values.get("CORE_COMMIT", ""))), "Invalid Honk core commit")
-    for arch in ("X86_64", "AARCH64", "ARMV7"):
-        require(bool(SHA256.fullmatch(values.get(f"HONK_HASH_{arch}", ""))), f"Invalid Honk {arch} SHA-256")
+    # SBE1V1K needs AArch64. Upstream can publish other cores in separate releases.
+    for arch in ("AARCH64", "X86_64", "ARMV7"):
+        digest = f"HONK_HASH_{arch}"
+        if arch == "AARCH64" or digest in values or f"HONK_ASSET_{arch}" in values:
+            require(bool(SHA256.fullmatch(values.get(digest, ""))), f"Invalid Honk {arch} SHA-256")
     require(bool(SHA256.fullmatch(ui_values["PKG_HASH"])), "Invalid Doona archive SHA-256")
     require(ui_values["PKG_HASH"][:12] in ui_values["PKG_SOURCE"], "Doona source archive is not content-addressed")
     for name in ("honk/generated-stage.mk", "luci-app-honk/generated-doona-stage.mk"):
